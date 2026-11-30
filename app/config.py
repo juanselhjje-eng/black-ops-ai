@@ -15,6 +15,11 @@ class Settings(BaseSettings):
     database_path: str = "data/black_ops.sqlite3"
     gemini_api_key: str | None = None
     gemini_model: str = "gemini-2.5-flash"
+    whatsapp_verify_token: str | None = None
+    whatsapp_access_token: str | None = None
+    whatsapp_phone_number_id: str | None = None
+    whatsapp_api_version: str = "v22.0"
+    owner_whatsapp_phone: str | None = None
 
     model_config = SettingsConfigDict(
         env_file=".env",
