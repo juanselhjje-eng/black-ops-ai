@@ -8,6 +8,11 @@
 - [x] Conversation pause/resume
 - [x] Tests and CI workflow
 - [ ] CI green on latest commit
+- [x] Reject blank and oversized inbound messages
+- [x] Validate international phone identifiers
+- [x] Recheck human takeover atomically before persisting AI drafts
+- [x] Map SQLite busy/storage failures to controlled API errors
+- [x] Check SQLite integrity in health endpoint
 
 ## Milestone 2 — Reliable conversation memory
 - [x] Persistent SQLite conversation state
