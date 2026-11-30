@@ -9,6 +9,7 @@ class Settings(BaseSettings):
     port: int = 8000
     admin_api_key: str = ""
     knowledge_file: str = "knowledge/black_ops.json"
+    database_path: str = "data/black_ops.sqlite3"
 
     model_config = SettingsConfigDict(
         env_file=".env",
