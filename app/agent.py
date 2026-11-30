@@ -54,6 +54,7 @@ def _gemini_fallback(
         + "\n\nHISTORIAL RECIENTE JSON:\n"
         + json.dumps(history or [], ensure_ascii=False)
     )
+    client = None
     try:
         client = genai.Client(api_key=settings.gemini_api_key)
         response = client.models.generate_content(
@@ -74,6 +75,13 @@ def _gemini_fallback(
     except Exception:
         # Provider/network/format failures must fail closed to a human, never invent an answer.
         return _human_fallback()
+    finally:
+        close = getattr(client, "close", None)
+        if callable(close):
+            try:
+                close()
+            except Exception:
+                pass
 
 
 def normalize_text(value: str) -> str:
