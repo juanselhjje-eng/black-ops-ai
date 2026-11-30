@@ -7,7 +7,11 @@
 - [x] Human handoff intent detection
 - [x] Conversation pause/resume
 - [x] Tests and CI workflow
-- [ ] CI green on latest commit
+- [x] CI green on latest audited commit
+- [x] Explicit SQLite connection lifecycle and rollback/close handling
+- [x] Atomic read-context plus persist-inbound customer turn
+- [x] Reject invalid APP_ENV values instead of silently falling back
+- [x] Require a 32-character admin key in production
 - [x] Reject blank and oversized inbound messages
 - [x] Validate international phone identifiers
 - [x] Recheck human takeover atomically before persisting AI drafts
@@ -21,7 +25,8 @@
 - [x] Bounded recent context retrieval
 - [x] Context-aware follow-up for clearly referenced package questions
 - [ ] Owner notification queue
-- [ ] Stronger admin authentication and rate limiting
+- [x] Fail-closed admin authentication and minimum production key length
+- [ ] Rate limiting and request abuse controls
 - [ ] Retention, deletion and privacy controls
 - [ ] Persistent hosting disk and backups
 
