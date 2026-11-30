@@ -139,3 +139,33 @@ def test_context_window_is_bounded_and_excludes_system_events():
     context = conversations.get_recent_context(phone, limit=8)
     assert all(item["role"] != "system" for item in context)
     assert len(context) == 1
+
+def test_package_follow_up_does_not_use_stale_context_after_topic_change():
+    phone = "573000000001"
+    client.post(
+        f"/api/v1/conversations/{phone}/messages/draft",
+        json={"message": "Me interesa el paquete táctico"},
+    )
+    client.post(
+        f"/api/v1/conversations/{phone}/messages/draft",
+        json={"message": "¿Tienen transporte desde Medellín?"},
+    )
+    response = client.post(
+        f"/api/v1/conversations/{phone}/messages/draft",
+        json={"message": "¿Y cuánto cuesta?"},
+    )
+    assert response.status_code == 200
+    assert response.json()["handoff_required"] is True
+    assert response.json()["send_allowed"] is False
+
+
+def test_package_follow_up_does_not_guess_when_previous_turn_is_ambiguous():
+    from app.agent import draft_reply
+
+    reply, confidence, handoff = draft_reply(
+        "¿Y cuánto cuesta?",
+        history=[{"role": "customer", "content": "Estoy comparando Estándar y Táctico"}],
+    )
+    assert handoff is True
+    assert confidence == "low"
+    assert "información confirmada" in reply
