@@ -1,4 +1,5 @@
 from contextlib import asynccontextmanager
+import re
 import sqlite3
 
 from fastapi import Depends, FastAPI, HTTPException, Path, Query
@@ -34,7 +35,7 @@ app = FastAPI(title=settings.app_name, version="0.5.0", lifespan=lifespan)
 
 
 def _phone(value: str) -> str:
-    if not __import__("re").fullmatch(PHONE_PATTERN, value):
+    if not re.fullmatch(PHONE_PATTERN, value):
         raise HTTPException(status_code=422, detail="Phone must use international format")
     return value
 
