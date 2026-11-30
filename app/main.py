@@ -1,10 +1,19 @@
 from contextlib import asynccontextmanager
 import re
 import sqlite3
+from typing import Literal
 
+from pydantic import BaseModel, Field, field_validator
 from fastapi import Depends, FastAPI, HTTPException, Path, Query
 
 from app.agent import draft_reply
+from app.bookings import (
+    BookingConflictError,
+    create_booking,
+    get_availability,
+    init_bookings_db,
+    list_bookings,
+)
 from app.config import get_settings
 from app.conversations import (
     check_database,
@@ -28,10 +37,27 @@ PHONE_PATTERN = r"^\+?[1-9][0-9]{7,14}$"
 @asynccontextmanager
 async def lifespan(_: FastAPI):
     init_database()
+    init_bookings_db()
     yield
 
 
-app = FastAPI(title=settings.app_name, version="0.5.0", lifespan=lifespan)
+app = FastAPI(title=settings.app_name, version="0.6.0", lifespan=lifespan)
+
+
+class BookingCreateRequest(BaseModel):
+    phone: str = Field(pattern=PHONE_PATTERN)
+    customer_name: str = Field(min_length=1, max_length=120)
+    date: str = Field(min_length=10, max_length=10)
+    time_slot: str = Field(min_length=5, max_length=5)
+    package: Literal["Estándar", "Táctico", "Élite", "Personalizado"]
+    players: int = Field(ge=2, le=10, strict=True)
+
+    @field_validator("customer_name")
+    @classmethod
+    def customer_name_not_blank(cls, value: str) -> str:
+        if not value.strip():
+            raise ValueError("customer_name must not be blank")
+        return value.strip()
 
 
 def _phone(value: str) -> str:
@@ -141,3 +167,45 @@ def resume_conversation(phone: str = Path(pattern=PHONE_PATTERN)):
     set_mode(phone, "automatic")
     record_message(phone, "system", "La atención automática fue reactivada.")
     return {"phone": phone, "mode": "automatic"}
+
+
+@app.get("/bookings/availability")
+def booking_availability(
+    date: str = Query(..., min_length=10, max_length=10),
+    time_slot: str | None = Query(default=None, min_length=5, max_length=5),
+):
+    try:
+        return get_availability(date, time_slot)
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+    except sqlite3.OperationalError as exc:
+        raise HTTPException(status_code=503, detail="Booking storage is unavailable") from exc
+
+
+@app.post("/bookings", status_code=201)
+def booking_create(payload: BookingCreateRequest):
+    try:
+        return create_booking(
+            phone=payload.phone,
+            customer_name=payload.customer_name,
+            date=payload.date,
+            time_slot=payload.time_slot,
+            package=payload.package,
+            players=payload.players,
+        )
+    except BookingConflictError as exc:
+        raise HTTPException(status_code=409, detail="That date and time slot is already occupied") from exc
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+    except sqlite3.OperationalError as exc:
+        raise HTTPException(status_code=503, detail="Booking storage is unavailable") from exc
+
+
+@app.get("/bookings", dependencies=[Depends(require_admin)])
+def bookings_list(date: str | None = Query(default=None, min_length=10, max_length=10)):
+    try:
+        return {"bookings": list_bookings(date)}
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+    except sqlite3.OperationalError as exc:
+        raise HTTPException(status_code=503, detail="Booking storage is unavailable") from exc
