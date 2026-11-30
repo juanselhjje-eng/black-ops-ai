@@ -1,0 +1,83 @@
+{
+  "business": {
+    "name": "Black Ops Paintball",
+    "location": "Támesis, Antioquia, Colombia",
+    "hours": "Todos los días, de 8:00 a. m. a 11:00 p. m.",
+    "group_size": {
+      "minimum": 2,
+      "maximum": 10
+    }
+  },
+  "packages": [
+    {
+      "name": "Estándar",
+      "duration_hours": 1,
+      "balls_per_person": 100,
+      "price_cop_per_person": 35000
+    },
+    {
+      "name": "Táctico",
+      "duration_hours": 1.5,
+      "balls_per_person": 150,
+      "price_cop_per_person": 50000
+    },
+    {
+      "name": "Élite",
+      "duration_hours": 2,
+      "balls_per_person": 200,
+      "price_cop_per_person": 60000
+    },
+    {
+      "name": "Personalizado",
+      "duration_hours_min": 1,
+      "duration_hours_max": 4,
+      "balls_min": 100,
+      "balls_max": 5000,
+      "price": "Variable; confirmar con el equipo."
+    }
+  ],
+  "reservation_policy": {
+    "advance_booking_months": 6,
+    "minimum_players": 2,
+    "maximum_players": 10,
+    "payment_states": [
+      "pendiente de pago",
+      "pago reportado",
+      "agendada",
+      "concretada",
+      "cancelada",
+      "expirada",
+      "vencida"
+    ],
+    "confirmation_rule": "Una reserva solo se considera agendada cuando el pago ha sido verificado por el equipo. El agente nunca debe afirmar que una reserva está confirmada solo porque el cliente la solicitó o reportó un pago."
+  },
+  "faq": [
+    {
+      "keywords": ["horario", "abren", "abierto", "hora"],
+      "answer": "Atendemos todos los días, de 8:00 a. m. a 11:00 p. m. Para reservar, necesitamos consultar la disponibilidad del horario que prefieras."
+    },
+    {
+      "keywords": ["ubicacion", "ubicación", "donde quedan", "dirección", "direccion"],
+      "answer": "Estamos ubicados en Támesis, Antioquia, Colombia. El equipo puede ayudarte con indicaciones para llegar."
+    },
+    {
+      "keywords": ["estandar", "estándar"],
+      "answer": "El paquete Estándar dura 1 hora e incluye 100 bolas por persona. Su precio es de $35.000 COP por persona."
+    },
+    {
+      "keywords": ["tactico", "táctico"],
+      "answer": "El paquete Táctico dura 1 hora y media e incluye 150 bolas por persona. Su precio es de $50.000 COP por persona."
+    },
+    {
+      "keywords": ["elite", "élite"],
+      "answer": "El paquete Élite dura 2 horas e incluye 200 bolas por persona. Su precio es de $60.000 COP por persona."
+    },
+    {
+      "keywords": ["reserva", "reservar", "agendar"],
+      "answer": "¡Claro! Para ayudarte con una reserva, cuéntame la fecha, el horario que prefieres y cuántas personas asistirán. La disponibilidad debe verificarse antes de confirmar."
+    }
+  ],
+  "promotions": {
+    "note": "No aplicar descuentos ni códigos promocionales automáticamente hasta incorporar las condiciones completas y vigentes de cada promoción."
+  }
+}
