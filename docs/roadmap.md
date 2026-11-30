@@ -41,16 +41,21 @@
 - [ ] Regression tests for hallucinations and Spanish variants
 
 ## Milestone 4 — WhatsApp transport
-- [ ] Compare connection options and account risk
-- [ ] Build inbound/outbound transport adapter
+- [x] Implement official WhatsApp Cloud API transport (credentials and Meta-side setup remain deployment tasks)
+- [x] Build inbound/outbound WhatsApp Cloud API adapter using HTTPX
+- [x] Implement GET webhook challenge verification
+- [x] Implement POST webhook inbound text processing through shared atomic conversation flow
+- [x] Ignore status callbacks and non-text events to prevent reply loops
+- [x] Pause automatic replies per customer after human handoff
+- [x] Add mocked Graph API tests for outbound customer replies
 - [ ] Test with a separate number first
 - [ ] Human takeover from the same business number, if technically supported
 - [ ] Verify reconnect, session persistence and operating constraints
 - [ ] Connect production number only after explicit approval
 
 ## Milestone 5 — Owner notifications
-- [ ] Select a notification channel
-- [ ] Notify on human handoff and unanswered questions
+- [x] Use WhatsApp Cloud API for owner notifications
+- [x] Notify owner on human handoff and unknown/unanswered customer questions
 - [ ] Notify on reservation requests and verified booking state changes
 
 ## Milestone 6 — Reservations
