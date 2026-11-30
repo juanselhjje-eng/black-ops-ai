@@ -10,6 +10,7 @@ from app.conversations import (
     check_database,
     get_conversation,
     get_messages,
+    get_mode,
     begin_customer_turn,
     init_database,
     record_assistant_if_automatic,
