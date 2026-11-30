@@ -99,10 +99,6 @@ def create_draft(payload: DraftRequest):
     return DraftResponse(reply=reply, confidence=confidence, handoff_required=handoff)
 
 
-@app.post(
-    "/api/v1/conversations/{phone}/messages/draft",
-    dependencies=[Depends(require_admin)],
-)
 def process_customer_message(phone: str, message: str) -> dict:
     """Shared atomic customer-turn flow for the admin API and WhatsApp webhook."""
     _phone(phone)
