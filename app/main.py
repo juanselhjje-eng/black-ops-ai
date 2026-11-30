@@ -8,6 +8,7 @@ from app.conversations import (
     get_conversation,
     get_messages,
     get_mode,
+    get_recent_context,
     init_database,
     record_message,
     set_mode,
@@ -25,12 +26,12 @@ async def lifespan(_: FastAPI):
     yield
 
 
-app = FastAPI(title=settings.app_name, version="0.3.0", lifespan=lifespan)
+app = FastAPI(title=settings.app_name, version="0.4.0", lifespan=lifespan)
 
 
 @app.get("/")
 def root():
-    return {"name": settings.app_name, "status": "running", "stage": "persistent-memory"}
+    return {"name": settings.app_name, "status": "running", "stage": "contextual-memory"}
 
 
 @app.get("/health")
@@ -50,11 +51,7 @@ def create_draft(payload: DraftRequest):
         reply, confidence, handoff = draft_reply(payload.message)
     except FileNotFoundError as exc:
         raise HTTPException(status_code=500, detail="Knowledge base unavailable") from exc
-    return DraftResponse(
-        reply=reply,
-        confidence=confidence,
-        handoff_required=handoff,
-    )
+    return DraftResponse(reply=reply, confidence=confidence, handoff_required=handoff)
 
 
 @app.post(
@@ -62,9 +59,10 @@ def create_draft(payload: DraftRequest):
     dependencies=[Depends(require_admin)],
 )
 def create_conversation_draft(phone: str, payload: DraftRequest):
-    """Persist the incoming message and prepare a reply only in automatic mode."""
-    record_message(phone, "customer", payload.message)
+    """Persist incoming messages and use bounded history only in automatic mode."""
     mode = get_mode(phone)
+    history = get_recent_context(phone, limit=8)
+    record_message(phone, "customer", payload.message)
     if mode == "human":
         return {
             "phone": phone,
@@ -74,7 +72,7 @@ def create_conversation_draft(phone: str, payload: DraftRequest):
             "reason": "Human takeover is active for this conversation.",
         }
 
-    reply, confidence, handoff = draft_reply(payload.message)
+    reply, confidence, handoff = draft_reply(payload.message, history=history)
     if handoff:
         set_mode(phone, "human")
         record_message(phone, "system", "Escalación solicitada; atención automática pausada.")
@@ -90,18 +88,12 @@ def create_conversation_draft(phone: str, payload: DraftRequest):
     }
 
 
-@app.get(
-    "/api/v1/conversations/{phone}/state",
-    dependencies=[Depends(require_admin)],
-)
+@app.get("/api/v1/conversations/{phone}/state", dependencies=[Depends(require_admin)])
 def conversation_state(phone: str):
     return get_conversation(phone)
 
 
-@app.get(
-    "/api/v1/conversations/{phone}/messages",
-    dependencies=[Depends(require_admin)],
-)
+@app.get("/api/v1/conversations/{phone}/messages", dependencies=[Depends(require_admin)])
 def conversation_history(phone: str, limit: int = Query(default=50, ge=1, le=200)):
     return {"phone": phone, "messages": get_messages(phone, limit)}
 
