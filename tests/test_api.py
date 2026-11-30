@@ -468,3 +468,177 @@ def test_booking_rejects_invalid_date_and_player_count():
     )
     assert invalid_date.status_code == 422
     assert invalid_players.status_code == 422
+
+
+def _meta_text_payload(phone, text, message_id="wamid.test"):
+    return {
+        "object": "whatsapp_business_account",
+        "entry": [{
+            "changes": [{
+                "field": "messages",
+                "value": {
+                    "messaging_product": "whatsapp",
+                    "messages": [{
+                        "from": phone,
+                        "id": message_id,
+                        "timestamp": "1730000000",
+                        "type": "text",
+                        "text": {"body": text},
+                    }],
+                },
+            }],
+        }],
+    }
+
+
+def test_whatsapp_webhook_verification_success_and_invalid_token(monkeypatch):
+    from app.config import get_settings
+
+    monkeypatch.setattr(get_settings(), "whatsapp_verify_token", "verify-secret")
+    valid = client.get(
+        "/webhook/whatsapp",
+        params={
+            "hub.mode": "subscribe",
+            "hub.verify_token": "verify-secret",
+            "hub.challenge": "challenge-123",
+        },
+    )
+    invalid = client.get(
+        "/webhook/whatsapp",
+        params={
+            "hub.mode": "subscribe",
+            "hub.verify_token": "wrong",
+            "hub.challenge": "challenge-123",
+        },
+    )
+    assert valid.status_code == 200
+    assert valid.text == "challenge-123"
+    assert valid.headers["content-type"].startswith("text/plain")
+    assert invalid.status_code == 403
+
+
+def test_whatsapp_status_events_are_ignored_without_calling_agent(monkeypatch):
+    import app.main as main
+
+    def unexpected_agent(*args, **kwargs):
+        raise AssertionError("status notifications must not invoke the agent")
+
+    monkeypatch.setattr(main, "draft_reply", unexpected_agent)
+    response = client.post(
+        "/webhook/whatsapp",
+        json={
+            "object": "whatsapp_business_account",
+            "entry": [{
+                "changes": [{
+                    "field": "messages",
+                    "value": {
+                        "statuses": [{
+                            "id": "wamid.status",
+                            "status": "read",
+                            "recipient_id": "573000000001",
+                        }]
+                    },
+                }]
+            }],
+        },
+    )
+    assert response.status_code == 200
+    assert response.json() == {"status": "ignored"}
+
+
+def test_whatsapp_inbound_text_gets_deterministic_reply_via_graph_api(monkeypatch):
+    from types import SimpleNamespace
+
+    import app.whatsapp as whatsapp
+    from app.config import get_settings
+
+    settings = get_settings()
+    monkeypatch.setattr(settings, "whatsapp_access_token", "test-access-token")
+    monkeypatch.setattr(settings, "whatsapp_phone_number_id", "123456789")
+    monkeypatch.setattr(settings, "whatsapp_api_version", "v22.0")
+    requests = []
+
+    def fake_post(url, **kwargs):
+        requests.append((url, kwargs))
+        return SimpleNamespace(raise_for_status=lambda: None)
+
+    monkeypatch.setattr(whatsapp.httpx, "post", fake_post)
+    response = client.post(
+        "/webhook/whatsapp",
+        json=_meta_text_payload("573000000101", "¿Cuánto cuesta el paquete táctico?"),
+    )
+    assert response.status_code == 200
+    assert response.json()["results"][0]["status"] == "replied"
+    assert len(requests) == 1
+    assert requests[0][0] == "https://graph.facebook.com/v22.0/123456789/messages"
+    assert requests[0][1]["headers"]["Authorization"] == "Bearer test-access-token"
+    assert requests[0][1]["json"]["to"] == "573000000101"
+    assert "$50.000" in requests[0][1]["json"]["text"]["body"]
+
+
+def test_whatsapp_handoff_alerts_owner_and_pauses_later_automatic_replies(monkeypatch):
+    from types import SimpleNamespace
+
+    import app.whatsapp as whatsapp
+    from app.config import get_settings
+
+    settings = get_settings()
+    monkeypatch.setattr(settings, "whatsapp_access_token", "test-access-token")
+    monkeypatch.setattr(settings, "whatsapp_phone_number_id", "123456789")
+    monkeypatch.setattr(settings, "whatsapp_api_version", "v22.0")
+    monkeypatch.setattr(settings, "owner_whatsapp_phone", "573222222222")
+    requests = []
+
+    def fake_post(url, **kwargs):
+        requests.append(kwargs["json"])
+        return SimpleNamespace(raise_for_status=lambda: None)
+
+    monkeypatch.setattr(whatsapp.httpx, "post", fake_post)
+    phone = "573000000102"
+    handoff = client.post(
+        "/webhook/whatsapp",
+        json=_meta_text_payload(phone, "¿Tienen transporte desde Medellín?"),
+    )
+    assert handoff.status_code == 200
+    assert handoff.json()["results"][0]["status"] == "human_handoff"
+    assert len(requests) == 2
+    assert requests[0]["to"] == "573222222222"
+    assert "requiere intervención humana" in requests[0]["text"]["body"].lower()
+    assert requests[1]["to"] == phone
+
+    requests.clear()
+    follow_up = client.post(
+        "/webhook/whatsapp",
+        json=_meta_text_payload(phone, "Hola, ¿siguen ahí?", message_id="wamid.followup"),
+    )
+    assert follow_up.status_code == 200
+    assert follow_up.json()["results"][0]["status"] == "human_takeover_active"
+    assert requests == []
+
+
+def test_whatsapp_sender_returns_false_when_credentials_are_missing(monkeypatch):
+    import app.whatsapp as whatsapp
+    from app.config import get_settings
+
+    monkeypatch.setattr(get_settings(), "whatsapp_access_token", None)
+    monkeypatch.setattr(get_settings(), "whatsapp_phone_number_id", None)
+    assert whatsapp.send_whatsapp_text("573000000103", "Hola") is False
+
+
+def test_whatsapp_sender_handles_graph_api_http_error(monkeypatch):
+    import httpx
+
+    import app.whatsapp as whatsapp
+    from app.config import get_settings
+
+    settings = get_settings()
+    monkeypatch.setattr(settings, "whatsapp_access_token", "bad-token")
+    monkeypatch.setattr(settings, "whatsapp_phone_number_id", "123456789")
+
+    def failing_post(*args, **kwargs):
+        request = httpx.Request("POST", args[0])
+        response = httpx.Response(401, request=request)
+        raise httpx.HTTPStatusError("Unauthorized", request=request, response=response)
+
+    monkeypatch.setattr(whatsapp.httpx, "post", failing_post)
+    assert whatsapp.send_whatsapp_text("573000000104", "Hola") is False
