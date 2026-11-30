@@ -204,3 +204,22 @@ def test_assistant_draft_is_saved_only_in_automatic_mode():
 def test_health_checks_database_integrity():
     response = client.get("/health")
     assert response.status_code == 200
+
+
+def test_customer_turn_reads_context_and_persists_in_one_operation():
+    phone = "573000000097"
+    conversations.record_message(phone, "customer", "Me interesa el paquete táctico")
+    mode, context = conversations.begin_customer_turn(phone, "¿Y cuánto cuesta?")
+    assert mode == "automatic"
+    assert context[-1]["content"] == "Me interesa el paquete táctico"
+    messages = conversations.get_messages(phone)
+    assert messages[-1]["content"] == "¿Y cuánto cuesta?"
+    assert messages[-1]["role"] == "customer"
+
+
+def test_customer_turn_observes_human_mode_atomically():
+    phone = "573000000096"
+    conversations.set_mode(phone, "human")
+    mode, context = conversations.begin_customer_turn(phone, "Hola")
+    assert mode == "human"
+    assert context == []
