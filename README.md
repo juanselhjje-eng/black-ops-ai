@@ -2,17 +2,27 @@
 
 Agente de atención al cliente para Black Ops Paintball (Támesis, Antioquia, Colombia).
 
-## Estado
+## Estado actual
 
-Backend en desarrollo. Incluye:
-- API FastAPI y endpoint de salud.
-- Base de conocimiento estructurada en JSON y respuestas frecuentes deterministas.
-- Estado persistente por conversación (automático / humano) en SQLite.
-- Historial persistente de mensajes entrantes, borradores del agente y eventos de control humano.
-- Controles para pausar y reactivar la IA por cliente.
-- Pruebas automatizadas y contenedor Docker.
+Backend FastAPI en fase de pruebas controladas. El repositorio incluye:
 
-**Todavía no conecta WhatsApp ni envía mensajes.** Los borradores se guardan en el historial, pero el transporte real de mensajes se implementará en una fase posterior.
+- Base de conocimiento oficial en JSON y respuestas deterministas para preguntas frecuentes y paquetes.
+- Gemini opcional como respaldo cuando las reglas deterministas no resuelven la consulta.
+- Conversaciones e historial persistentes en SQLite, con control por cliente `automatic` / `human`.
+- Reservas SQLite con bloqueo atómico de horarios duplicados. Las solicitudes comienzan como `pending_payment`.
+- Adaptador de WhatsApp Cloud API con webhook entrante y envío HTTPX.
+- Alertas al propietario cuando se necesita intervención humana, se solicita reservar o se reporta un pago.
+- Pruebas pytest, incluyendo mocks HTTP; las pruebas no contactan servidores reales.
+
+**WhatsApp está implementado en modo de prueba/sandbox, no habilitado para producción.** Configura y valida primero el número de prueba proporcionado por Meta y los destinatarios de prueba permitidos en ese entorno. No conectes el número comercial principal hasta completar pruebas de extremo a extremo y aprobar expresamente el cambio.
+
+## Reglas operativas críticas
+
+1. La IA respeta el estado por conversación: si está en modo `human`, no envía respuestas automáticas hasta que el equipo reactive el modo automático.
+2. Solicitar una reserva, intentar confirmarla o reportar un comprobante/pago siempre activa intervención humana.
+3. Ninguna reserva se confirma automáticamente. El cliente recibe que la solicitud o pago queda **pendiente de verificación**; solo el equipo puede validar el pago y confirmar.
+4. Los eventos de estado de WhatsApp (entregado/leído) y los mensajes no textuales se ignoran para evitar bucles.
+5. No se inventan precios, promociones, disponibilidad ni políticas que no estén en la base oficial.
 
 ## Requisitos y ejecución local
 
@@ -28,39 +38,58 @@ copy .env.example .env
 uvicorn app.main:app --reload
 ```
 
-Abre:
-- API: http://127.0.0.1:8000
-- Documentación: http://127.0.0.1:8000/docs
-- Salud: http://127.0.0.1:8000/health
+Documentación API: http://127.0.0.1:8000/docs  
+Salud: http://127.0.0.1:8000/health
 
-## Persistencia
+## Configuración
 
-Por defecto, SQLite guarda los datos en `data/black_ops.sqlite3`. La ruta se configura con `DATABASE_PATH`. La carpeta `data/` está excluida de Git para evitar publicar datos de clientes.
+Copia `.env.example` a `.env`. Variables principales:
 
-Se conservan:
-- El modo de cada conversación.
-- Los mensajes de clientes.
-- Los borradores preparados por el agente.
-- Los eventos de pausa, reactivación y escalamiento.
+| Variable | Uso |
+|---|---|
+| `DATABASE_PATH` | Ruta del archivo SQLite persistente |
+| `ADMIN_API_KEY` | Clave de administración; obligatoria en producción |
+| `GEMINI_API_KEY` | Opcional; habilita el fallback Gemini |
+| `GEMINI_MODEL` | Modelo Gemini, por defecto `gemini-2.5-flash` |
+| `WHATSAPP_VERIFY_TOKEN` | Secreto elegido para verificar el webhook |
+| `WHATSAPP_ACCESS_TOKEN` | Token de acceso Cloud API del entorno de prueba |
+| `WHATSAPP_PHONE_NUMBER_ID` | ID del número de prueba del entorno Meta |
+| `WHATSAPP_API_VERSION` | Versión Graph API, por defecto `v22.0` |
+| `OWNER_WHATSAPP_PHONE` | Número del propietario autorizado para recibir alertas |
 
-La base debe residir en un volumen/disco persistente del proveedor de alojamiento. Si se despliega en un sistema de archivos efímero, los datos pueden perderse al reiniciar o redesplegar. SQLite está pensado para una sola instancia con almacenamiento persistente; antes de escalar a varias instancias habrá que migrar a una base de datos compartida.
+Para las primeras pruebas, usa únicamente el número de prueba de Meta y teléfonos destinatarios agregados como permitidos en el entorno de prueba. No publiques tokens ni los guardes en Git.
 
-## Endpoints
+## Webhook WhatsApp
 
-- `GET /health`: estado del proceso y almacenamiento.
+- `GET /webhook/whatsapp`: verificación del challenge mediante `WHATSAPP_VERIFY_TOKEN`.
+- `POST /webhook/whatsapp`: procesa mensajes entrantes de texto, ignora notificaciones `statuses` y envía la respuesta si la conversación sigue en modo automático.
+
+La URL del webhook debe ser públicamente accesible por HTTPS en el entorno de prueba. Configurar credenciales, registrar la URL y habilitar la suscripción al evento de mensajes en el panel externo son pasos de despliegue; no se simulan ni se consideran completados por el código.
+
+## Endpoints principales
+
 - `GET /api/v1/business`: información pública del negocio.
-- `POST /api/v1/messages/draft`: borrador independiente basado en la base de conocimiento.
-- `POST /api/v1/conversations/{phone}/messages/draft`: registra el mensaje entrante y prepara respuesta solo si la IA está activa.
-- `GET /api/v1/conversations/{phone}/state`: estado persistido de la conversación.
-- `GET /api/v1/conversations/{phone}/messages?limit=50`: historial reciente.
-- `POST /api/v1/conversations/{phone}/pause`: activa atención humana.
-- `POST /api/v1/conversations/{phone}/resume`: reactiva atención automática.
+- `POST /api/v1/messages/draft`: borrador independiente.
+- `POST /api/v1/conversations/{phone}/messages/draft`: flujo interno protegido.
+- `GET /api/v1/conversations/{phone}/state` y `/messages`: estado e historial protegidos.
+- `POST /api/v1/conversations/{phone}/pause` y `/resume`: control humano/automático.
+- `GET /bookings/availability`: horarios ocupados/disponibles en el registro local.
+- `POST /bookings`: registra solicitud pendiente de pago.
+- `GET /bookings`: listado protegido.
 
-Los endpoints de control e historial requieren `ADMIN_API_KEY` en producción. No se debe desplegar en producción sin configurar una clave robusta.
+## SQLite y alojamiento
 
-## Reglas operativas
+Por defecto, SQLite guarda los datos en `data/black_ops.sqlite3`. La carpeta `data/` está excluida de Git. En alojamiento debe usarse un disco persistente; un sistema de archivos efímero puede perder datos al reiniciar. La arquitectura actual está pensada para una sola instancia con SQLite.
 
-1. No conectar aún el número principal de WhatsApp.
-2. No enviar confirmaciones de reserva: una solicitud o un pago reportado no equivalen a pago verificado.
-3. No inventar disponibilidad, precios promocionales ni condiciones que no estén en la base de conocimiento.
-4. El sistema no está listo para producción hasta contar con almacenamiento persistente del hosting, autenticación, copias de seguridad, observabilidad y pruebas de extremo a extremo.
+## Pruebas
+
+```bash
+pip install -r requirements.txt
+pytest -q
+```
+
+Las pruebas de WhatsApp mockean HTTPX: verifican el formato de las solicitudes sin enviar mensajes reales ni requerir credenciales externas.
+
+## Límites antes de producción
+
+El proyecto aún requiere prueba manual de extremo a extremo con el sandbox, configuración real del webhook, persistencia y copias de seguridad del hosting, revisión de seguridad/privacidad y aprobación expresa antes de usar el número principal.
