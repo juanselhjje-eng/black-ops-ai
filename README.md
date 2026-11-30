@@ -4,31 +4,25 @@ Agente de atención al cliente para Black Ops Paintball (Támesis, Antioquia, Co
 
 ## Estado
 
-Base inicial del backend. Incluye:
-- API FastAPI con endpoint de salud.
-- Configuración mediante variables de entorno.
-- Base de conocimiento estructurada en JSON.
-- Respuesta determinista de respaldo para preguntas frecuentes.
-- Estado de atención por conversación (automático / humano).
-- Registro básico de eventos y notificaciones pendientes (sin credenciales).
+Backend en desarrollo. Incluye:
+- API FastAPI y endpoint de salud.
+- Base de conocimiento estructurada en JSON y respuestas frecuentes deterministas.
+- Estado persistente por conversación (automático / humano) en SQLite.
+- Historial persistente de mensajes entrantes, borradores del agente y eventos de control humano.
+- Controles para pausar y reactivar la IA por cliente.
 - Pruebas automatizadas y contenedor Docker.
 
-**Todavía no conecta WhatsApp ni envía mensajes.** La integración debe implementarse después de elegir y validar un proveedor de conexión, sin poner en riesgo el número comercial.
+**Todavía no conecta WhatsApp ni envía mensajes.** Los borradores se guardan en el historial, pero el transporte real de mensajes se implementará en una fase posterior.
 
-## Requisitos locales
+## Requisitos y ejecución local
 
 - Python 3.11+
 - Git
-
-## Ejecutar localmente
 
 ```bash
 python -m venv .venv
 # Windows PowerShell:
 .\.venv\Scripts\Activate.ps1
-# Linux/macOS:
-# source .venv/bin/activate
-
 pip install -r requirements.txt
 copy .env.example .env
 uvicorn app.main:app --reload
@@ -39,24 +33,34 @@ Abre:
 - Documentación: http://127.0.0.1:8000/docs
 - Salud: http://127.0.0.1:8000/health
 
-## Variables
+## Persistencia
 
-Copia `.env.example` a `.env`. No subas secretos, sesiones ni tokens al repositorio.
+Por defecto, SQLite guarda los datos en `data/black_ops.sqlite3`. La ruta se configura con `DATABASE_PATH`. La carpeta `data/` está excluida de Git para evitar publicar datos de clientes.
 
-## Endpoints iniciales
+Se conservan:
+- El modo de cada conversación.
+- Los mensajes de clientes.
+- Los borradores preparados por el agente.
+- Los eventos de pausa, reactivación y escalamiento.
 
-- `GET /health`: estado del proceso.
+La base debe residir en un volumen/disco persistente del proveedor de alojamiento. Si se despliega en un sistema de archivos efímero, los datos pueden perderse al reiniciar o redesplegar. SQLite está pensado para una sola instancia con almacenamiento persistente; antes de escalar a varias instancias habrá que migrar a una base de datos compartida.
+
+## Endpoints
+
+- `GET /health`: estado del proceso y almacenamiento.
 - `GET /api/v1/business`: información pública del negocio.
-- `POST /api/v1/messages/draft`: genera un borrador usando la base de conocimiento local.
-- `POST /api/v1/conversations/{phone}/pause`: pausa la automatización para una conversación.
-- `POST /api/v1/conversations/{phone}/resume`: reanuda la automatización para una conversación.
+- `POST /api/v1/messages/draft`: borrador independiente basado en la base de conocimiento.
+- `POST /api/v1/conversations/{phone}/messages/draft`: registra el mensaje entrante y prepara respuesta solo si la IA está activa.
+- `GET /api/v1/conversations/{phone}/state`: estado persistido de la conversación.
+- `GET /api/v1/conversations/{phone}/messages?limit=50`: historial reciente.
+- `POST /api/v1/conversations/{phone}/pause`: activa atención humana.
+- `POST /api/v1/conversations/{phone}/resume`: reactiva atención automática.
 
-Los endpoints de control están protegidos por `ADMIN_API_KEY` si esta variable está configurada. Para producción debe configurarse obligatoriamente.
+Los endpoints de control e historial requieren `ADMIN_API_KEY` en producción. No se debe desplegar en producción sin configurar una clave robusta.
 
-## Notas de seguridad y operación
+## Reglas operativas
 
-1. No conectar aún el número de WhatsApp principal.
-2. No enviar confirmaciones de reserva: el sistema debe distinguir solicitud, pago reportado y pago verificado.
+1. No conectar aún el número principal de WhatsApp.
+2. No enviar confirmaciones de reserva: una solicitud o un pago reportado no equivalen a pago verificado.
 3. No inventar disponibilidad, precios promocionales ni condiciones que no estén en la base de conocimiento.
-4. Los avisos al dueño requieren un canal de salida que será definido en una fase posterior.
-5. Este primer servicio no implementa persistencia multi-instancia ni disponibilidad 24/7 por sí solo.
+4. El sistema no está listo para producción hasta contar con almacenamiento persistente del hosting, autenticación, copias de seguridad, observabilidad y pruebas de extremo a extremo.
