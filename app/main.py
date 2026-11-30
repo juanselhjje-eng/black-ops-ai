@@ -7,7 +7,7 @@ from pydantic import BaseModel, Field, field_validator
 from fastapi import Depends, FastAPI, HTTPException, Path, Query, Request
 from fastapi.responses import PlainTextResponse
 
-from app.agent import draft_reply
+from app.agent import draft_reply, normalize_text
 from app.bookings import (
     BookingConflictError,
     create_booking,
@@ -109,7 +109,7 @@ def process_customer_message(phone: str, message: str) -> dict:
             "reply": None, "reason": "Human takeover is active for this conversation.",
         }
 
-    normalized_message = message.casefold()
+    normalized_message = normalize_text(message)
     payment_or_booking_intent = any(
         term in normalized_message
         for term in (
