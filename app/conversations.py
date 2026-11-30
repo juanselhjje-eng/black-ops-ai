@@ -23,7 +23,6 @@ def _connect() -> sqlite3.Connection:
 
 
 def init_database() -> None:
-    """Create the database schema safely; can be called on every app startup."""
     with _connect() as connection:
         connection.executescript(
             """
@@ -34,20 +33,15 @@ def init_database() -> None:
                 created_at TEXT NOT NULL,
                 updated_at TEXT NOT NULL
             );
-
             CREATE TABLE IF NOT EXISTS messages (
                 id INTEGER PRIMARY KEY AUTOINCREMENT,
                 phone TEXT NOT NULL,
-                role TEXT NOT NULL
-                    CHECK (role IN ('customer', 'assistant', 'human', 'system')),
+                role TEXT NOT NULL CHECK (role IN ('customer', 'assistant', 'human', 'system')),
                 content TEXT NOT NULL,
                 created_at TEXT NOT NULL,
-                FOREIGN KEY(phone) REFERENCES conversations(phone)
-                    ON DELETE CASCADE
+                FOREIGN KEY(phone) REFERENCES conversations(phone) ON DELETE CASCADE
             );
-
-            CREATE INDEX IF NOT EXISTS idx_messages_phone_id
-                ON messages(phone, id);
+            CREATE INDEX IF NOT EXISTS idx_messages_phone_id ON messages(phone, id);
             """
         )
 
@@ -55,11 +49,8 @@ def init_database() -> None:
 def _ensure_conversation(connection: sqlite3.Connection, phone: str) -> None:
     now = _now()
     connection.execute(
-        """
-        INSERT INTO conversations(phone, mode, created_at, updated_at)
-        VALUES (?, 'automatic', ?, ?)
-        ON CONFLICT(phone) DO NOTHING
-        """,
+        """INSERT INTO conversations(phone, mode, created_at, updated_at)
+        VALUES (?, 'automatic', ?, ?) ON CONFLICT(phone) DO NOTHING""",
         (phone, now, now),
     )
 
@@ -67,9 +58,7 @@ def _ensure_conversation(connection: sqlite3.Connection, phone: str) -> None:
 def get_mode(phone: str) -> str:
     init_database()
     with _connect() as connection:
-        row = connection.execute(
-            "SELECT mode FROM conversations WHERE phone = ?", (phone,)
-        ).fetchone()
+        row = connection.execute("SELECT mode FROM conversations WHERE phone = ?", (phone,)).fetchone()
         return row["mode"] if row else "automatic"
 
 
@@ -80,10 +69,7 @@ def set_mode(phone: str, mode: str) -> str:
     now = _now()
     with _connect() as connection:
         _ensure_conversation(connection, phone)
-        connection.execute(
-            "UPDATE conversations SET mode = ?, updated_at = ? WHERE phone = ?",
-            (mode, now, phone),
-        )
+        connection.execute("UPDATE conversations SET mode = ?, updated_at = ? WHERE phone = ?", (mode, now, phone))
     return mode
 
 
@@ -97,10 +83,7 @@ def record_message(phone: str, role: str, content: str) -> int:
             "INSERT INTO messages(phone, role, content, created_at) VALUES (?, ?, ?, ?)",
             (phone, role, content, _now()),
         )
-        connection.execute(
-            "UPDATE conversations SET updated_at = ? WHERE phone = ?",
-            (_now(), phone),
-        )
+        connection.execute("UPDATE conversations SET updated_at = ? WHERE phone = ?", (_now(), phone))
         return int(cursor.lastrowid)
 
 
@@ -110,24 +93,32 @@ def get_messages(phone: str, limit: int = 50) -> list[dict[str, Any]]:
     init_database()
     with _connect() as connection:
         rows = connection.execute(
-            """
-            SELECT id, role, content, created_at
-            FROM messages WHERE phone = ?
-            ORDER BY id DESC LIMIT ?
-            """,
+            "SELECT id, role, content, created_at FROM messages WHERE phone = ? ORDER BY id DESC LIMIT ?",
             (phone, limit),
         ).fetchall()
     return [dict(row) for row in reversed(rows)]
+
+
+def get_recent_context(phone: str, limit: int = 8) -> list[dict[str, str]]:
+    """Return a small chronological context window, excluding internal audit events."""
+    if not 1 <= limit <= 20:
+        raise ValueError("context limit must be between 1 and 20")
+    init_database()
+    with _connect() as connection:
+        rows = connection.execute(
+            """SELECT role, content FROM messages
+            WHERE phone = ? AND role IN ('customer', 'assistant', 'human')
+            ORDER BY id DESC LIMIT ?""",
+            (phone, limit),
+        ).fetchall()
+    return [{"role": row["role"], "content": row["content"]} for row in reversed(rows)]
 
 
 def get_conversation(phone: str) -> dict[str, Any]:
     init_database()
     with _connect() as connection:
         row = connection.execute(
-            """
-            SELECT phone, mode, created_at, updated_at
-            FROM conversations WHERE phone = ?
-            """,
+            "SELECT phone, mode, created_at, updated_at FROM conversations WHERE phone = ?",
             (phone,),
         ).fetchone()
     if row is None:
