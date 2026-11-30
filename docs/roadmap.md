@@ -7,17 +7,19 @@
 - [x] Human handoff intent detection
 - [x] Conversation pause/resume prototype
 - [x] Tests and CI workflow
-- [ ] CI green on GitHub Actions
+- [ ] CI green on latest commit
 
 ## Milestone 2 — Reliable conversation state
-- [ ] Replace in-memory conversation state with persistent database
-- [ ] Add message/event audit log
+- [x] Replace in-memory conversation state with persistent SQLite storage
+- [x] Add persistent message/event history
+- [x] Add protected conversation state and history endpoints
 - [ ] Add owner notification queue
-- [ ] Add admin authentication and rate limiting
-- [ ] Add retention and privacy controls
+- [ ] Add stronger admin authentication and rate limiting
+- [ ] Add retention, deletion and privacy controls
+- [ ] Configure persistent disk and backups in hosting
 
 ## Milestone 3 — AI provider
-- [ ] Select an AI inference provider that meets zero-card/zero-cost constraints
+- [ ] Select an AI inference provider that meets zero-cost constraints
 - [ ] Add provider abstraction and timeouts
 - [ ] Add grounded answer policy and handoff rules
 - [ ] Add bounded conversation context
