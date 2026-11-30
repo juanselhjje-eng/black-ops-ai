@@ -8,7 +8,7 @@ from app.schemas import DraftRequest, DraftResponse
 from app.security import require_admin
 
 settings = get_settings()
-app = FastAPI(title=settings.app_name, version="0.1.0")
+app = FastAPI(title=settings.app_name, version="0.2.0")
 
 
 @app.get("/")
@@ -37,6 +37,35 @@ def create_draft(payload: DraftRequest):
         confidence=confidence,
         handoff_required=handoff,
     )
+
+
+@app.post(
+    "/api/v1/conversations/{phone}/messages/draft",
+    dependencies=[Depends(require_admin)],
+)
+def create_conversation_draft(phone: str, payload: DraftRequest):
+    """Prepare a reply only when the conversation is in automatic mode."""
+    mode = get_mode(phone)
+    if mode == "human":
+        return {
+            "phone": phone,
+            "mode": "human",
+            "send_allowed": False,
+            "reply": None,
+            "reason": "Human takeover is active for this conversation.",
+        }
+
+    reply, confidence, handoff = draft_reply(payload.message)
+    if handoff:
+        set_mode(phone, "human")
+    return {
+        "phone": phone,
+        "mode": get_mode(phone),
+        "send_allowed": not handoff,
+        "reply": reply,
+        "confidence": confidence,
+        "handoff_required": handoff,
+    }
 
 
 @app.get("/api/v1/conversations/{phone}/state", dependencies=[Depends(require_admin)])
