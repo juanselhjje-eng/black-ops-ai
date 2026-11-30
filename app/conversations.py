@@ -153,4 +153,6 @@ def check_database() -> None:
     """Raise sqlite errors when storage is unavailable or corrupted."""
     init_database()
     with _connect() as connection:
-        connection.execute("PRAGMA quick_check").fetchone()
+        result = connection.execute("PRAGMA quick_check").fetchone()
+        if result is None or result[0] != "ok":
+            raise sqlite3.DatabaseError("SQLite integrity check failed")
