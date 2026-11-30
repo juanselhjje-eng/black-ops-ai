@@ -10,8 +10,7 @@ from app.conversations import (
     check_database,
     get_conversation,
     get_messages,
-    get_mode,
-    get_recent_context,
+    begin_customer_turn,
     init_database,
     record_assistant_if_automatic,
     record_message,
@@ -82,9 +81,7 @@ def create_conversation_draft(
     """Persist inbound messages and never store/allow an AI draft after takeover."""
     _phone(phone)
     try:
-        mode = get_mode(phone)
-        history = get_recent_context(phone, limit=8)
-        record_message(phone, "customer", payload.message)
+        mode, history = begin_customer_turn(phone, payload.message, limit=8)
         if mode == "human":
             return {
                 "phone": phone, "mode": "human", "send_allowed": False,
