@@ -24,7 +24,9 @@ ESCALATION_KEYWORDS = ("cancelar", "cancela", "modificar reserva", "cambiar rese
 
 def _human_fallback() -> tuple[str, str, bool]:
     return (
-        "Para ayudarte con seguridad, voy a solicitar que una persona del equipo continúe contigo.",
+        "¡Gracias por escribir a Black Ops Paintball! No tengo información "
+        "confirmada para responder eso con seguridad. Voy a solicitar ayuda "
+        "del equipo para darte una respuesta correcta.",
         "low",
         True,
     )
