@@ -1,19 +1,26 @@
+import pytest
 from fastapi.testclient import TestClient
 
+from app import conversations
 from app.main import app
-from app.conversations import _states
 
 client = TestClient(app)
 
 
-def setup_function():
-    _states.clear()
+@pytest.fixture(autouse=True)
+def isolated_database(tmp_path, monkeypatch):
+    from app.config import get_settings
+
+    settings = get_settings()
+    monkeypatch.setattr(settings, "database_path", str(tmp_path / "test.sqlite3"))
+    yield
 
 
 def test_health():
     response = client.get("/health")
     assert response.status_code == 200
     assert response.json()["status"] == "ok"
+    assert response.json()["storage"] == "sqlite"
 
 
 def test_business_info():
@@ -59,11 +66,12 @@ def test_unknown_question_requests_help():
 
 
 def test_pause_and_resume_in_development():
-    paused = client.post("/api/v1/conversations/573000000000/pause")
+    phone = "573000000000"
+    paused = client.post(f"/api/v1/conversations/{phone}/pause")
     assert paused.status_code == 200
     assert paused.json()["mode"] == "human"
 
-    resumed = client.post("/api/v1/conversations/573000000000/resume")
+    resumed = client.post(f"/api/v1/conversations/{phone}/resume")
     assert resumed.status_code == 200
     assert resumed.json()["mode"] == "automatic"
 
@@ -89,3 +97,35 @@ def test_unknown_question_switches_conversation_to_human():
     assert response.status_code == 200
     assert response.json()["handoff_required"] is True
     assert response.json()["mode"] == "human"
+
+
+def test_mode_and_history_survive_database_reopen():
+    phone = "573000000000"
+    conversations.set_mode(phone, "human")
+    conversations.record_message(phone, "customer", "Necesito ayuda")
+    conversations.record_message(phone, "human", "Claro, te ayudo")
+
+    # Reopening the SQLite connection must retain both state and messages.
+    assert conversations.get_mode(phone) == "human"
+    history = conversations.get_messages(phone)
+    assert [message["role"] for message in history] == ["customer", "human"]
+    assert history[-1]["content"] == "Claro, te ayudo"
+
+
+def test_incoming_messages_are_saved_and_paused_mode_stays_paused():
+    phone = "573000000000"
+    client.post(f"/api/v1/conversations/{phone}/pause")
+    response = client.post(
+        f"/api/v1/conversations/{phone}/messages/draft",
+        json={"message": "Hola, ¿están abiertos?"},
+    )
+    assert response.status_code == 200
+    assert response.json()["send_allowed"] is False
+    history = client.get(f"/api/v1/conversations/{phone}/messages")
+    assert history.status_code == 200
+    assert history.json()["messages"][-1]["content"] == "Hola, ¿están abiertos?"
+
+
+def test_message_limit_validation():
+    response = client.get("/api/v1/conversations/573000000000/messages?limit=999")
+    assert response.status_code == 422
