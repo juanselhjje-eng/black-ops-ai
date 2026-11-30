@@ -649,6 +649,8 @@ def test_whatsapp_sender_handles_graph_api_http_error(monkeypatch):
     [
         "Ya hice el pago, adjunto el comprobante",
         "Quiero confirmar mi reserva",
+        "Necesito confirmar la reserva",
+        "Quiero confirmar una reserva",
         "Quiero reservar para el sábado",
     ],
 )
