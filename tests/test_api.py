@@ -223,3 +223,26 @@ def test_customer_turn_observes_human_mode_atomically():
     mode, context = conversations.begin_customer_turn(phone, "Hola")
     assert mode == "human"
     assert context == []
+
+
+def test_admin_routes_fail_closed_in_production_without_key(monkeypatch):
+    from app.config import get_settings
+
+    settings = get_settings()
+    monkeypatch.setattr(settings, "app_env", "production")
+    monkeypatch.setattr(settings, "admin_api_key", "")
+    response = client.post("/api/v1/conversations/573000000095/pause")
+    assert response.status_code == 503
+
+
+def test_admin_routes_reject_incorrect_key(monkeypatch):
+    from app.config import get_settings
+
+    settings = get_settings()
+    monkeypatch.setattr(settings, "app_env", "production")
+    monkeypatch.setattr(settings, "admin_api_key", "a" * 40)
+    response = client.post(
+        "/api/v1/conversations/573000000094/pause",
+        headers={"X-Admin-Key": "wrong"},
+    )
+    assert response.status_code == 401
