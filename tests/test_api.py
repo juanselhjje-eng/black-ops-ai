@@ -22,13 +22,22 @@ def test_business_info():
     assert response.json()["business"]["name"] == "Black Ops Paintball"
 
 
-def test_package_answer():
+def test_package_answer_with_accent():
     response = client.post(
         "/api/v1/messages/draft",
         json={"message": "¿Cuánto cuesta el paquete táctico?"},
     )
     assert response.status_code == 200
     assert "$50.000" in response.json()["reply"]
+
+
+def test_package_answer_without_accent():
+    response = client.post(
+        "/api/v1/messages/draft",
+        json={"message": "Cuanto cuesta el paquete estandar"},
+    )
+    assert response.status_code == 200
+    assert "$35.000" in response.json()["reply"]
 
 
 def test_human_handoff():
@@ -57,3 +66,26 @@ def test_pause_and_resume_in_development():
     resumed = client.post("/api/v1/conversations/573000000000/resume")
     assert resumed.status_code == 200
     assert resumed.json()["mode"] == "automatic"
+
+
+def test_conversation_draft_is_blocked_during_human_takeover():
+    phone = "573000000000"
+    client.post(f"/api/v1/conversations/{phone}/pause")
+    response = client.post(
+        f"/api/v1/conversations/{phone}/messages/draft",
+        json={"message": "¿Cuánto cuesta el paquete táctico?"},
+    )
+    assert response.status_code == 200
+    assert response.json()["send_allowed"] is False
+    assert response.json()["reply"] is None
+
+
+def test_unknown_question_switches_conversation_to_human():
+    phone = "573000000000"
+    response = client.post(
+        f"/api/v1/conversations/{phone}/messages/draft",
+        json={"message": "¿Tienen transporte desde Medellín?"},
+    )
+    assert response.status_code == 200
+    assert response.json()["handoff_required"] is True
+    assert response.json()["mode"] == "human"
