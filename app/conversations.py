@@ -19,6 +19,7 @@ def _connect() -> sqlite3.Connection:
     connection.row_factory = sqlite3.Row
     connection.execute("PRAGMA journal_mode=WAL")
     connection.execute("PRAGMA foreign_keys=ON")
+    connection.execute("PRAGMA busy_timeout=15000")
     return connection
 
 
@@ -124,3 +125,32 @@ def get_conversation(phone: str) -> dict[str, Any]:
     if row is None:
         return {"phone": phone, "mode": "automatic", "created_at": None, "updated_at": None}
     return dict(row)
+
+
+def record_assistant_if_automatic(phone: str, content: str) -> bool:
+    """Atomically persist an assistant draft only if human takeover is still off."""
+    init_database()
+    now = _now()
+    with _connect() as connection:
+        connection.execute("BEGIN IMMEDIATE")
+        _ensure_conversation(connection, phone)
+        row = connection.execute(
+            "SELECT mode FROM conversations WHERE phone = ?", (phone,)
+        ).fetchone()
+        if row["mode"] != "automatic":
+            return False
+        connection.execute(
+            "INSERT INTO messages(phone, role, content, created_at) VALUES (?, 'assistant', ?, ?)",
+            (phone, content, now),
+        )
+        connection.execute(
+            "UPDATE conversations SET updated_at = ? WHERE phone = ?", (now, phone)
+        )
+        return True
+
+
+def check_database() -> None:
+    """Raise sqlite errors when storage is unavailable or corrupted."""
+    init_database()
+    with _connect() as connection:
+        connection.execute("PRAGMA quick_check").fetchone()
