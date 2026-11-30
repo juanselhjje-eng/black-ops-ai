@@ -155,8 +155,10 @@ def test_package_follow_up_does_not_use_stale_context_after_topic_change():
         json={"message": "¿Y cuánto cuesta?"},
     )
     assert response.status_code == 200
-    assert response.json()["handoff_required"] is True
+    # The transport question already escalated and paused automation.
+    assert response.json()["mode"] == "human"
     assert response.json()["send_allowed"] is False
+    assert response.json()["reply"] is None
 
 
 def test_package_follow_up_does_not_guess_when_previous_turn_is_ambiguous():
