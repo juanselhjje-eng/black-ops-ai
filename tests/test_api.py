@@ -642,3 +642,47 @@ def test_whatsapp_sender_handles_graph_api_http_error(monkeypatch):
 
     monkeypatch.setattr(whatsapp.httpx, "post", failing_post)
     assert whatsapp.send_whatsapp_text("573000000104", "Hola") is False
+
+
+@pytest.mark.parametrize(
+    "customer_text",
+    [
+        "Ya hice el pago, adjunto el comprobante",
+        "Quiero confirmar mi reserva",
+        "Quiero reservar para el sábado",
+    ],
+)
+def test_whatsapp_payment_or_booking_intent_never_confirms_and_alerts_owner(monkeypatch, customer_text):
+    import app.whatsapp as whatsapp
+    from app.config import get_settings
+
+    settings = get_settings()
+    monkeypatch.setattr(settings, "whatsapp_access_token", "sandbox-token")
+    monkeypatch.setattr(settings, "whatsapp_phone_number_id", "sandbox-number-id")
+    monkeypatch.setattr(settings, "owner_whatsapp_phone", "573222222222")
+    sent_payloads = []
+
+    class FakeResponse:
+        def raise_for_status(self):
+            return None
+
+    def fake_post(url, **kwargs):
+        sent_payloads.append(kwargs["json"])
+        return FakeResponse()
+
+    monkeypatch.setattr(whatsapp.httpx, "post", fake_post)
+    phone = "573000000111"
+    response = client.post(
+        "/webhook/whatsapp",
+        json=_meta_text_payload(phone, customer_text, message_id="wamid.payment"),
+    )
+    assert response.status_code == 200
+    assert response.json()["results"][0]["status"] == "human_handoff"
+    assert len(sent_payloads) == 2
+    assert sent_payloads[0]["to"] == "573222222222"
+    assert sent_payloads[1]["to"] == phone
+    customer_reply = sent_payloads[1]["text"]["body"].lower()
+    assert "pendiente de verificación" in customer_reply
+    assert "no se considera confirmada" in customer_reply
+    assert conversations.get_mode(phone) == "human"
+    assert client.get("/bookings/availability", params={"date": "2027-03-24", "time_slot": "10:00"}).json()["available"] is True
