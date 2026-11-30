@@ -109,7 +109,25 @@ def process_customer_message(phone: str, message: str) -> dict:
             "reply": None, "reason": "Human takeover is active for this conversation.",
         }
 
-    reply, confidence, handoff = draft_reply(message, history=history)
+    normalized_message = message.casefold()
+    payment_or_booking_intent = any(
+        term in normalized_message
+        for term in (
+            "comprobante", "soporte de pago", "ya pague", "ya pagué",
+            "hice el pago", "transferi", "transferí", "consignacion",
+            "consignación", "confirmar reserva", "confirmo la reserva",
+            "quiero reservar", "hacer una reserva", "apartar",
+        )
+    )
+    if payment_or_booking_intent:
+        reply = (
+            "¡Gracias! Tu solicitud o comprobante queda pendiente de verificación "
+            "por un asesor de Black Ops Paintball. No se considera confirmada la "
+            "reserva hasta que el equipo valide el pago y te confirme."
+        )
+        confidence, handoff = "high", True
+    else:
+        reply, confidence, handoff = draft_reply(message, history=history)
     if handoff:
         set_mode(phone, "human")
         record_message(phone, "system", "Escalación solicitada; atención automática pausada.")
