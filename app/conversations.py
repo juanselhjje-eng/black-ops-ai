@@ -1,11 +1,26 @@
 """Persistent conversation state and message history backed by SQLite."""
 
 import sqlite3
+from contextlib import contextmanager
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
 from app.config import get_settings
+
+
+@contextmanager
+def _connection():
+    """Commit or roll back each unit of work and always close the SQLite handle."""
+    connection = _connect()
+    try:
+        yield connection
+        connection.commit()
+    except Exception:
+        connection.rollback()
+        raise
+    finally:
+        connection.close()
 
 
 def _now() -> str:
@@ -24,7 +39,7 @@ def _connect() -> sqlite3.Connection:
 
 
 def init_database() -> None:
-    with _connect() as connection:
+    with _connection() as connection:
         connection.executescript(
             """
             CREATE TABLE IF NOT EXISTS conversations (
@@ -58,7 +73,7 @@ def _ensure_conversation(connection: sqlite3.Connection, phone: str) -> None:
 
 def get_mode(phone: str) -> str:
     init_database()
-    with _connect() as connection:
+    with _connection() as connection:
         row = connection.execute("SELECT mode FROM conversations WHERE phone = ?", (phone,)).fetchone()
         return row["mode"] if row else "automatic"
 
@@ -68,7 +83,7 @@ def set_mode(phone: str, mode: str) -> str:
         raise ValueError("mode must be 'automatic' or 'human'")
     init_database()
     now = _now()
-    with _connect() as connection:
+    with _connection() as connection:
         _ensure_conversation(connection, phone)
         connection.execute("UPDATE conversations SET mode = ?, updated_at = ? WHERE phone = ?", (mode, now, phone))
     return mode
@@ -78,7 +93,7 @@ def record_message(phone: str, role: str, content: str) -> int:
     if role not in {"customer", "assistant", "human", "system"}:
         raise ValueError("unsupported message role")
     init_database()
-    with _connect() as connection:
+    with _connection() as connection:
         _ensure_conversation(connection, phone)
         cursor = connection.execute(
             "INSERT INTO messages(phone, role, content, created_at) VALUES (?, ?, ?, ?)",
@@ -92,7 +107,7 @@ def get_messages(phone: str, limit: int = 50) -> list[dict[str, Any]]:
     if not 1 <= limit <= 200:
         raise ValueError("limit must be between 1 and 200")
     init_database()
-    with _connect() as connection:
+    with _connection() as connection:
         rows = connection.execute(
             "SELECT id, role, content, created_at FROM messages WHERE phone = ? ORDER BY id DESC LIMIT ?",
             (phone, limit),
@@ -105,7 +120,7 @@ def get_recent_context(phone: str, limit: int = 8) -> list[dict[str, str]]:
     if not 1 <= limit <= 20:
         raise ValueError("context limit must be between 1 and 20")
     init_database()
-    with _connect() as connection:
+    with _connection() as connection:
         rows = connection.execute(
             """SELECT role, content FROM messages
             WHERE phone = ? AND role IN ('customer', 'assistant', 'human')
@@ -117,7 +132,7 @@ def get_recent_context(phone: str, limit: int = 8) -> list[dict[str, str]]:
 
 def get_conversation(phone: str) -> dict[str, Any]:
     init_database()
-    with _connect() as connection:
+    with _connection() as connection:
         row = connection.execute(
             "SELECT phone, mode, created_at, updated_at FROM conversations WHERE phone = ?",
             (phone,),
@@ -131,7 +146,7 @@ def record_assistant_if_automatic(phone: str, content: str) -> bool:
     """Atomically persist an assistant draft only if human takeover is still off."""
     init_database()
     now = _now()
-    with _connect() as connection:
+    with _connection() as connection:
         connection.execute("BEGIN IMMEDIATE")
         _ensure_conversation(connection, phone)
         row = connection.execute(
@@ -152,7 +167,41 @@ def record_assistant_if_automatic(phone: str, content: str) -> bool:
 def check_database() -> None:
     """Raise sqlite errors when storage is unavailable or corrupted."""
     init_database()
-    with _connect() as connection:
+    with _connection() as connection:
         result = connection.execute("PRAGMA quick_check").fetchone()
         if result is None or result[0] != "ok":
             raise sqlite3.DatabaseError("SQLite integrity check failed")
+
+
+def begin_customer_turn(
+    phone: str, content: str, limit: int = 8
+) -> tuple[str, list[dict[str, str]]]:
+    """Atomically read the mode/context and persist the incoming customer message."""
+    if not 1 <= limit <= 20:
+        raise ValueError("context limit must be between 1 and 20")
+    init_database()
+    with _connection() as connection:
+        connection.execute("BEGIN IMMEDIATE")
+        _ensure_conversation(connection, phone)
+        state = connection.execute(
+            "SELECT mode FROM conversations WHERE phone = ?", (phone,)
+        ).fetchone()
+        rows = connection.execute(
+            """SELECT role, content FROM messages
+            WHERE phone = ? AND role IN ('customer', 'assistant', 'human')
+            ORDER BY id DESC LIMIT ?""",
+            (phone, limit),
+        ).fetchall()
+        history = [
+            {"role": row["role"], "content": row["content"]}
+            for row in reversed(rows)
+        ]
+        now = _now()
+        connection.execute(
+            "INSERT INTO messages(phone, role, content, created_at) VALUES (?, 'customer', ?, ?)",
+            (phone, content, now),
+        )
+        connection.execute(
+            "UPDATE conversations SET updated_at = ? WHERE phone = ?", (now, phone)
+        )
+        return state["mode"], history
