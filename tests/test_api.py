@@ -271,3 +271,200 @@ def test_sqlite_connection_is_closed_after_operations(tmp_path, monkeypatch):
     conversations.record_message("573000000092", "customer", "Hola")
     # A second independent connection can immediately read the committed row.
     assert conversations.get_messages("573000000092")[-1]["content"] == "Hola"
+
+
+def test_gemini_fallback_uses_official_knowledge_and_recent_history(monkeypatch):
+    import json
+    from types import SimpleNamespace
+
+    from app import agent
+    from app.config import get_settings
+
+    settings = get_settings()
+    monkeypatch.setattr(settings, "gemini_api_key", "test-api-key")
+    monkeypatch.setattr(settings, "gemini_model", "gemini-test")
+
+    captured = {}
+
+    class FakeModels:
+        def generate_content(self, **kwargs):
+            captured.update(kwargs)
+            return SimpleNamespace(
+                text=json.dumps(
+                    {"reply": "Estamos en Támesis, Antioquia.", "handoff_required": False},
+                    ensure_ascii=False,
+                )
+            )
+
+    class FakeClient:
+        def __init__(self, api_key):
+            assert api_key == "test-api-key"
+            self.models = FakeModels()
+
+    monkeypatch.setattr(agent.genai, "Client", FakeClient)
+    reply, confidence, handoff = agent.draft_reply(
+        "¿Dónde están ubicados?",
+        history=[{"role": "customer", "content": "Estoy planeando una visita"}],
+    )
+
+    assert reply == "Estamos en Támesis, Antioquia."
+    assert confidence == "medium"
+    assert handoff is False
+    assert captured["model"] == "gemini-test"
+    system_instruction = captured["config"].system_instruction
+    assert "Black Ops Paintball" in system_instruction
+    assert "Estoy planeando una visita" in system_instruction
+
+
+def test_gemini_fallback_escalates_when_model_requests_human(monkeypatch):
+    import json
+    from types import SimpleNamespace
+
+    from app import agent
+    from app.config import get_settings
+
+    monkeypatch.setattr(get_settings(), "gemini_api_key", "test-api-key")
+
+    class FakeModels:
+        def generate_content(self, **kwargs):
+            return SimpleNamespace(
+                text=json.dumps(
+                    {"reply": "Te comunicaré con el equipo.", "handoff_required": True}
+                )
+            )
+
+    class FakeClient:
+        def __init__(self, api_key):
+            self.models = FakeModels()
+
+    monkeypatch.setattr(agent.genai, "Client", FakeClient)
+    reply, confidence, handoff = agent.draft_reply("¿Tienen transporte?")
+    assert reply == "Te comunicaré con el equipo."
+    assert confidence == "low"
+    assert handoff is True
+
+
+def test_cancellation_request_always_escalates_before_gemini(monkeypatch):
+    from app import agent
+    from app.config import get_settings
+
+    monkeypatch.setattr(get_settings(), "gemini_api_key", "test-api-key")
+
+    def unexpected_client(*args, **kwargs):
+        raise AssertionError("Gemini must not be called for reservation cancellation")
+
+    monkeypatch.setattr(agent.genai, "Client", unexpected_client)
+    _, _, handoff = agent.draft_reply("Quiero cancelar mi reserva")
+    assert handoff is True
+
+
+def test_booking_creation_and_availability_endpoints():
+    payload = {
+        "phone": "573001112233",
+        "customer_name": "Cliente de prueba",
+        "date": "2027-03-20",
+        "time_slot": "10:30",
+        "package": "Táctico",
+        "players": 4,
+    }
+    created = client.post("/bookings", json=payload)
+    assert created.status_code == 201
+    assert created.json()["status"] == "pending_payment"
+
+    availability = client.get(
+        "/bookings/availability",
+        params={"date": "2027-03-20", "time_slot": "10:30"},
+    )
+    assert availability.status_code == 200
+    assert availability.json()["available"] is False
+    assert "10:30" in availability.json()["occupied_slots"]
+
+
+def test_duplicate_booking_for_same_date_and_time_is_rejected():
+    payload = {
+        "phone": "573001112233",
+        "customer_name": "Cliente uno",
+        "date": "2027-03-21",
+        "time_slot": "11:00",
+        "package": "Estándar",
+        "players": 2,
+    }
+    first = client.post("/bookings", json=payload)
+    second = client.post(
+        "/bookings",
+        json={**payload, "phone": "573004445566", "customer_name": "Cliente dos"},
+    )
+    assert first.status_code == 201
+    assert second.status_code == 409
+
+
+def test_bookings_list_requires_admin():
+    from app.config import get_settings
+
+    settings = get_settings()
+    previous_env = settings.app_env
+    previous_key = settings.admin_api_key
+    try:
+        settings.app_env = "production"
+        settings.admin_api_key = "a" * 40
+        response = client.get("/bookings")
+        assert response.status_code == 401
+    finally:
+        settings.app_env = previous_env
+        settings.admin_api_key = previous_key
+
+
+def test_booking_sqlite_connections_close_cleanly(tmp_path, monkeypatch):
+    import sqlite3
+
+    from app import bookings
+    from app.config import get_settings
+
+    database = tmp_path / "booking-close.sqlite3"
+    monkeypatch.setattr(get_settings(), "database_path", str(database))
+    bookings.init_bookings_db()
+    bookings.create_booking(
+        phone="573001112233",
+        customer_name="Prueba conexión",
+        date="2027-03-22",
+        time_slot="12:00",
+        package="Élite",
+        players=3,
+    )
+    # A fresh connection can read the committed booking without a lingering lock.
+    connection = sqlite3.connect(database, timeout=1)
+    try:
+        row = connection.execute(
+            "SELECT customer_name FROM bookings WHERE date = ? AND time_slot = ?",
+            ("2027-03-22", "12:00"),
+        ).fetchone()
+        assert row[0] == "Prueba conexión"
+    finally:
+        connection.close()
+
+
+def test_booking_rejects_invalid_date_and_player_count():
+    invalid_date = client.post(
+        "/bookings",
+        json={
+            "phone": "573001112233",
+            "customer_name": "Cliente",
+            "date": "20-03-2027",
+            "time_slot": "10:00",
+            "package": "Táctico",
+            "players": 3,
+        },
+    )
+    invalid_players = client.post(
+        "/bookings",
+        json={
+            "phone": "573001112233",
+            "customer_name": "Cliente",
+            "date": "2027-03-23",
+            "time_slot": "10:00",
+            "package": "Táctico",
+            "players": 11,
+        },
+    )
+    assert invalid_date.status_code == 422
+    assert invalid_players.status_code == 422
