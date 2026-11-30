@@ -2,36 +2,32 @@
 
 ## Application and persistence
 
-The application is a FastAPI service. Conversation state, message history, and bookings share the configured SQLite database file. SQLite connections are scoped to each operation and closed after commit or rollback.
+FastAPI hosts the service. Conversations, message history and bookings share the configured SQLite database. Connections are scoped to individual operations and closed after commit/rollback. SQLite deployment assumes one application instance backed by persistent storage.
 
-## Knowledge and generative fallback
+## Deterministic knowledge and Gemini
 
-Deterministic package and FAQ rules run first. Gemini is an optional fallback only when configured; its system instruction includes the official business JSON and recent conversation history. Provider errors, invalid output, and requests requiring a person fail closed to human handoff.
+Deterministic FAQ/package rules run first. Gemini is an optional fallback when configured, using official JSON knowledge and bounded recent history. Provider errors, malformed output, unknown questions and safety-sensitive intents fail closed to human handoff.
 
 ## Conversation control
 
-Conversation state is scoped by the customer's international phone number:
-- `automatic`: the agent may prepare and send a response
-- `human`: automation must not send another response until an authorized operator resumes the conversation
+Conversation mode is per international customer phone:
+- `automatic`: the agent may generate and send an answer.
+- `human`: inbound messages are recorded but no automatic answer is sent until explicitly resumed.
 
-The shared `process_customer_message` flow atomically reads the conversation mode/context and persists the inbound customer message. It is used by both the protected internal draft endpoint and the WhatsApp webhook. Assistant messages are persisted only after an atomic recheck that human takeover is still inactive.
+The shared `process_customer_message` operation is used by the internal draft endpoint and WhatsApp webhook. It reads mode/context and persists inbound text atomically, then checks human takeover again before storing an assistant response.
 
-## WhatsApp Cloud API
+## Reservations and payment verification
 
-`app/whatsapp.py` contains the outbound HTTPX client for Meta Graph API and the owner handoff alert helper. The webhook endpoints are:
-- `GET /webhook/whatsapp`: validates the configured verification token and returns the challenge as plain text
-- `POST /webhook/whatsapp`: ignores delivery/read status callbacks and processes inbound text messages through the same conversation flow as the internal API
+Bookings are persisted in SQLite with a unique date/time slot constraint. New booking requests are `pending_payment`; local availability reflects only this database. Reservation requests, attempted confirmation and payment/comprobante reports are escalated to a human. The customer is explicitly told the request/payment awaits team verification. The bot never marks a reservation confirmed or treats a payment report as verified.
 
-For a normal automatic turn, the reply is sent to the customer. For a handoff, the conversation is switched to human mode, the owner is alerted, and the customer receives the escalation message. Subsequent inbound messages are stored but not answered automatically while human mode remains active. Non-text events are ignored.
+## WhatsApp Cloud API — test mode
 
-Outbound requests require the WhatsApp access token and phone-number ID. HTTP/API failures are logged and reported as `False`, not raised as unhandled exceptions. Configure webhook verification token, access token, phone-number ID, API version, and owner phone through environment variables.
+`app/whatsapp.py` provides an HTTPX text sender and owner handoff notifications. `GET /webhook/whatsapp` validates the configured verify token; `POST /webhook/whatsapp` ignores `statuses` callbacks and processes inbound text using the shared conversation flow.
 
-## Reservations
+Normal automatic replies are sent to the customer. Human handoff alerts the configured owner and sends the customer an escalation/pending-verification message. Subsequent messages remain silent while the conversation is in human mode. HTTP/API failures return `False` and are logged rather than raised as unhandled exceptions.
 
-Bookings are stored in a separate SQLite table in the same configured database file. A UNIQUE(date, time_slot) constraint prevents two bookings occupying the same slot. Availability reports occupied slots and can check one requested time.
+This integration is for sandbox/testing only. Start with Meta's test number and authorized test recipients. Tokens and IDs are environment variables and must never be committed. Actual use requires external HTTPS webhook registration, message-event subscription, valid test credentials and end-to-end validation. Production number activation is a separate approval gate.
 
-New booking requests start as `pending_payment`, not confirmed: the business policy says a reservation is only scheduled after the team verifies payment. The API does not claim real-world availability beyond its own stored bookings.
+## Production boundaries
 
-## Operational boundaries
-
-The webhook and outbound client implement the Cloud API transport, but production operation still requires valid Meta app/phone-number credentials, a publicly reachable HTTPS webhook, configured webhook subscriptions, and end-to-end verification with the business number. Test with a controlled number before production traffic. The code does not claim that credentials or external Meta configuration have been completed.
+The repository code does not prove external credentials, webhook registration, sandbox delivery, persistent hosting, backups or production readiness. These must be validated independently before launch.
