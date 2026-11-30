@@ -31,6 +31,9 @@
 - [ ] Persistent hosting disk and backups
 
 ## Milestone 3 — AI provider
+- [x] Add optional Google GenAI SDK dependency and Gemini configuration
+- [x] Add grounded Gemini fallback after deterministic rules
+- [x] Mock Gemini fallback and escalation in pytest
 - [ ] Select an inference provider compatible with the zero-cost requirement
 - [ ] Add provider abstraction, timeouts and graceful fallback
 - [ ] Grounded answer policy and handoff rules
@@ -51,7 +54,10 @@
 - [ ] Notify on reservation requests and verified booking state changes
 
 ## Milestone 6 — Reservations
-- [ ] Implement reservation data model and state machine
+- [x] Implement SQLite bookings table with unique date/time slot constraint
+- [x] Add availability, create, and protected list endpoints
+- [x] Test duplicate booking conflicts and clean SQLite connection lifecycle
+- [ ] Implement full reservation data model and payment state machine
 - [ ] Prevent duplicate bookings
 - [ ] Never claim availability without a live source
 - [ ] Mark a booking as scheduled only after staff verifies payment
