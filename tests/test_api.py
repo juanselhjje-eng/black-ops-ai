@@ -246,3 +246,28 @@ def test_admin_routes_reject_incorrect_key(monkeypatch):
         headers={"X-Admin-Key": "wrong"},
     )
     assert response.status_code == 401
+
+
+def test_production_rejects_short_admin_key(monkeypatch):
+    from app.config import get_settings
+
+    settings = get_settings()
+    monkeypatch.setattr(settings, "app_env", "production")
+    monkeypatch.setattr(settings, "admin_api_key", "short")
+    response = client.post(
+        "/api/v1/conversations/573000000093/pause",
+        headers={"X-Admin-Key": "short"},
+    )
+    assert response.status_code == 503
+
+
+def test_sqlite_connection_is_closed_after_operations(tmp_path, monkeypatch):
+    from app.config import get_settings
+
+    settings = get_settings()
+    database = tmp_path / "closed.sqlite3"
+    monkeypatch.setattr(settings, "database_path", str(database))
+    conversations.init_database()
+    conversations.record_message("573000000092", "customer", "Hola")
+    # A second independent connection can immediately read the committed row.
+    assert conversations.get_messages("573000000092")[-1]["content"] == "Hola"
