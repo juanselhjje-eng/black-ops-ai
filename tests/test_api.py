@@ -30,37 +30,25 @@ def test_business_info():
 
 
 def test_package_answer_with_accent():
-    response = client.post(
-        "/api/v1/messages/draft",
-        json={"message": "¿Cuánto cuesta el paquete táctico?"},
-    )
+    response = client.post("/api/v1/messages/draft", json={"message": "¿Cuánto cuesta el paquete táctico?"})
     assert response.status_code == 200
     assert "$50.000" in response.json()["reply"]
 
 
 def test_package_answer_without_accent():
-    response = client.post(
-        "/api/v1/messages/draft",
-        json={"message": "Cuanto cuesta el paquete estandar"},
-    )
+    response = client.post("/api/v1/messages/draft", json={"message": "Cuanto cuesta el paquete estandar"})
     assert response.status_code == 200
     assert "$35.000" in response.json()["reply"]
 
 
 def test_human_handoff():
-    response = client.post(
-        "/api/v1/messages/draft",
-        json={"message": "Quiero hablar con un asesor"},
-    )
+    response = client.post("/api/v1/messages/draft", json={"message": "Quiero hablar con un asesor"})
     assert response.status_code == 200
     assert response.json()["handoff_required"] is True
 
 
 def test_unknown_question_requests_help():
-    response = client.post(
-        "/api/v1/messages/draft",
-        json={"message": "¿Tienen transporte desde Medellín?"},
-    )
+    response = client.post("/api/v1/messages/draft", json={"message": "¿Tienen transporte desde Medellín?"})
     assert response.status_code == 200
     assert response.json()["handoff_required"] is True
 
@@ -70,7 +58,6 @@ def test_pause_and_resume_in_development():
     paused = client.post(f"/api/v1/conversations/{phone}/pause")
     assert paused.status_code == 200
     assert paused.json()["mode"] == "human"
-
     resumed = client.post(f"/api/v1/conversations/{phone}/resume")
     assert resumed.status_code == 200
     assert resumed.json()["mode"] == "automatic"
@@ -104,8 +91,6 @@ def test_mode_and_history_survive_database_reopen():
     conversations.set_mode(phone, "human")
     conversations.record_message(phone, "customer", "Necesito ayuda")
     conversations.record_message(phone, "human", "Claro, te ayudo")
-
-    # Reopening the SQLite connection must retain both state and messages.
     assert conversations.get_mode(phone) == "human"
     history = conversations.get_messages(phone)
     assert [message["role"] for message in history] == ["customer", "human"]
@@ -129,3 +114,28 @@ def test_incoming_messages_are_saved_and_paused_mode_stays_paused():
 def test_message_limit_validation():
     response = client.get("/api/v1/conversations/573000000000/messages?limit=999")
     assert response.status_code == 422
+
+
+def test_follow_up_uses_persisted_package_context():
+    phone = "573000000000"
+    first = client.post(
+        f"/api/v1/conversations/{phone}/messages/draft",
+        json={"message": "Me interesa el paquete táctico"},
+    )
+    assert first.status_code == 200
+    follow_up = client.post(
+        f"/api/v1/conversations/{phone}/messages/draft",
+        json={"message": "¿Y cuánto cuesta?"},
+    )
+    assert follow_up.status_code == 200
+    assert "$50.000" in follow_up.json()["reply"]
+    assert "Táctico" in follow_up.json()["reply"]
+
+
+def test_context_window_is_bounded_and_excludes_system_events():
+    phone = "573000000000"
+    conversations.record_message(phone, "customer", "Quiero información")
+    conversations.record_message(phone, "system", "Evento interno")
+    context = conversations.get_recent_context(phone, limit=8)
+    assert all(item["role"] != "system" for item in context)
+    assert len(context) == 1
