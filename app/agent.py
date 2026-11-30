@@ -37,18 +37,19 @@ def _contextual_package_reply(
     if not history or not any(_contains(text, term) for term in FOLLOW_UP_KEYWORDS):
         return None
 
-    package_key = None
-    for entry in reversed(history):
-        if entry.get("role") != "customer":
-            continue
-        previous = normalize_text(str(entry.get("content", "")))
-        matches = [alias for alias in PACKAGE_ALIASES if _contains(previous, alias)]
-        if matches:
-            package_key = matches[-1]
-            break
-
-    if not package_key:
+    # Only use the latest customer turn. Older package mentions become stale
+    # as soon as the customer changes topic; guessing could quote the wrong price.
+    latest_customer = next(
+        (entry for entry in reversed(history) if entry.get("role") == "customer"),
+        None,
+    )
+    if latest_customer is None:
         return None
+    previous = normalize_text(str(latest_customer.get("content", "")))
+    matches = [alias for alias in PACKAGE_ALIASES if _contains(previous, alias)]
+    if len(matches) != 1:
+        return None
+    package_key = matches[0]
 
     package = next(
         (item for item in knowledge.get("packages", [])
@@ -64,7 +65,12 @@ def _contextual_package_reply(
     if duration is None or balls is None or price is None:
         return None
     display_name = PACKAGE_ALIASES[package_key]
-    duration_text = "1 hora y media" if duration == 1.5 else f"{duration:g} hora(s)"
+    if duration == 1.5:
+        duration_text = "1 hora y media"
+    elif duration == 1:
+        duration_text = "1 hora"
+    else:
+        duration_text = f"{duration:g} horas"
     formatted_price = f"{price:,}".replace(",", ".")
     return (
         f"Claro, seguimos hablando del paquete {display_name}. "
