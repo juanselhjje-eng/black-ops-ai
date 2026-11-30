@@ -113,9 +113,10 @@ def process_customer_message(phone: str, message: str) -> dict:
     payment_or_booking_intent = any(
         term in normalized_message
         for term in (
-            "comprobante", "soporte de pago", "ya pague", "ya pagué",
-            "hice el pago", "transferi", "transferí", "consignacion",
-            "consignación", "confirmar reserva", "confirmo la reserva",
+            "comprobante", "soporte de pago", "ya pague",
+            "hice el pago", "transferi", "consignacion",
+            "confirmar reserva", "confirmar mi reserva", "confirmar la reserva",
+            "confirmar una reserva", "confirmo la reserva", "confirmo mi reserva",
             "quiero reservar", "hacer una reserva", "apartar",
         )
     )
