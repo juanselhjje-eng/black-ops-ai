@@ -1,24 +1,42 @@
-from fastapi import Depends, FastAPI, HTTPException
+from contextlib import asynccontextmanager
+
+from fastapi import Depends, FastAPI, HTTPException, Query
 
 from app.agent import draft_reply
 from app.config import get_settings
-from app.conversations import get_mode, set_mode
+from app.conversations import (
+    get_conversation,
+    get_messages,
+    get_mode,
+    init_database,
+    record_message,
+    set_mode,
+)
 from app.knowledge import public_business_info
 from app.schemas import DraftRequest, DraftResponse
 from app.security import require_admin
 
 settings = get_settings()
-app = FastAPI(title=settings.app_name, version="0.2.0")
+
+
+@asynccontextmanager
+async def lifespan(_: FastAPI):
+    init_database()
+    yield
+
+
+app = FastAPI(title=settings.app_name, version="0.3.0", lifespan=lifespan)
 
 
 @app.get("/")
 def root():
-    return {"name": settings.app_name, "status": "running", "stage": "foundation"}
+    return {"name": settings.app_name, "status": "running", "stage": "persistent-memory"}
 
 
 @app.get("/health")
 def health():
-    return {"status": "ok", "environment": settings.app_env}
+    init_database()
+    return {"status": "ok", "environment": settings.app_env, "storage": "sqlite"}
 
 
 @app.get("/api/v1/business")
@@ -44,7 +62,8 @@ def create_draft(payload: DraftRequest):
     dependencies=[Depends(require_admin)],
 )
 def create_conversation_draft(phone: str, payload: DraftRequest):
-    """Prepare a reply only when the conversation is in automatic mode."""
+    """Persist the incoming message and prepare a reply only in automatic mode."""
+    record_message(phone, "customer", payload.message)
     mode = get_mode(phone)
     if mode == "human":
         return {
@@ -58,6 +77,9 @@ def create_conversation_draft(phone: str, payload: DraftRequest):
     reply, confidence, handoff = draft_reply(payload.message)
     if handoff:
         set_mode(phone, "human")
+        record_message(phone, "system", "Escalación solicitada; atención automática pausada.")
+    else:
+        record_message(phone, "assistant", reply)
     return {
         "phone": phone,
         "mode": get_mode(phone),
@@ -68,16 +90,31 @@ def create_conversation_draft(phone: str, payload: DraftRequest):
     }
 
 
-@app.get("/api/v1/conversations/{phone}/state", dependencies=[Depends(require_admin)])
+@app.get(
+    "/api/v1/conversations/{phone}/state",
+    dependencies=[Depends(require_admin)],
+)
 def conversation_state(phone: str):
-    return {"phone": phone, "mode": get_mode(phone)}
+    return get_conversation(phone)
+
+
+@app.get(
+    "/api/v1/conversations/{phone}/messages",
+    dependencies=[Depends(require_admin)],
+)
+def conversation_history(phone: str, limit: int = Query(default=50, ge=1, le=200)):
+    return {"phone": phone, "messages": get_messages(phone, limit)}
 
 
 @app.post("/api/v1/conversations/{phone}/pause", dependencies=[Depends(require_admin)])
 def pause_conversation(phone: str):
-    return {"phone": phone, "mode": set_mode(phone, "human")}
+    set_mode(phone, "human")
+    record_message(phone, "system", "El equipo tomó el control de la conversación.")
+    return {"phone": phone, "mode": "human"}
 
 
 @app.post("/api/v1/conversations/{phone}/resume", dependencies=[Depends(require_admin)])
 def resume_conversation(phone: str):
-    return {"phone": phone, "mode": set_mode(phone, "automatic")}
+    set_mode(phone, "automatic")
+    record_message(phone, "system", "La atención automática fue reactivada.")
+    return {"phone": phone, "mode": "automatic"}
