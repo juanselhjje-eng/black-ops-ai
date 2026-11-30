@@ -171,3 +171,36 @@ def test_package_follow_up_does_not_guess_when_previous_turn_is_ambiguous():
     assert handoff is True
     assert confidence == "low"
     assert "información confirmada" in reply
+
+
+def test_blank_and_oversized_messages_are_rejected():
+    assert client.post("/api/v1/messages/draft", json={"message": "   "}).status_code == 422
+    assert client.post("/api/v1/messages/draft", json={"message": "x" * 2001}).status_code == 422
+
+
+def test_invalid_phone_is_rejected_before_database_access():
+    response = client.post(
+        "/api/v1/conversations/not-a-phone/messages/draft",
+        json={"message": "Hola"},
+    )
+    assert response.status_code == 422
+
+
+def test_human_takeover_blocks_persisting_assistant_draft():
+    phone = "573000000099"
+    conversations.set_mode(phone, "human")
+    assert conversations.record_assistant_if_automatic(phone, "No debe guardarse") is False
+    assert conversations.get_messages(phone) == []
+
+
+def test_assistant_draft_is_saved_only_in_automatic_mode():
+    phone = "573000000098"
+    assert conversations.record_assistant_if_automatic(phone, "Respuesta segura") is True
+    history = conversations.get_messages(phone)
+    assert len(history) == 1
+    assert history[0]["role"] == "assistant"
+
+
+def test_health_checks_database_integrity():
+    response = client.get("/health")
+    assert response.status_code == 200
