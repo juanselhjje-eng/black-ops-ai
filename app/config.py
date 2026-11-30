@@ -1,10 +1,13 @@
 from functools import lru_cache
+from typing import Literal
+
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
 class Settings(BaseSettings):
     app_name: str = "Black Ops AI"
-    app_env: str = "development"
+    # Reject unknown values instead of accidentally treating a typo as development.
+    app_env: Literal["development", "test", "production"] = "development"
     host: str = "0.0.0.0"
     port: int = 8000
     admin_api_key: str = ""
