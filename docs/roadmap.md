@@ -48,7 +48,8 @@
 - [x] Ignore status callbacks and non-text events to prevent reply loops
 - [x] Pause automatic replies per customer after human handoff
 - [x] Add mocked Graph API tests for outbound customer replies
-- [ ] Test with a separate number first
+- [x] Keep integration in sandbox/test mode and document test-number-first policy
+- [ ] Complete manual end-to-end tests with Meta test number and allowed recipients
 - [ ] Human takeover from the same business number, if technically supported
 - [ ] Verify reconnect, session persistence and operating constraints
 - [ ] Connect production number only after explicit approval
@@ -56,7 +57,8 @@
 ## Milestone 5 — Owner notifications
 - [x] Use WhatsApp Cloud API for owner notifications
 - [x] Notify owner on human handoff and unknown/unanswered customer questions
-- [ ] Notify on reservation requests and verified booking state changes
+- [x] Notify owner on booking requests and reported payment/comprobante
+- [ ] Notify on verified booking state changes
 
 ## Milestone 6 — Reservations
 - [x] Implement SQLite bookings table with unique date/time slot constraint
@@ -65,7 +67,8 @@
 - [ ] Implement full reservation data model and payment state machine
 - [ ] Prevent duplicate bookings
 - [ ] Never claim availability without a live source
-- [ ] Mark a booking as scheduled only after staff verifies payment
+- [x] Enforce human verification for booking/payment intent; never auto-confirm
+- [ ] Implement staff-verified payment transition to scheduled
 - [ ] Add cancellation, expiry and audit flows
 
 ## Production gates
