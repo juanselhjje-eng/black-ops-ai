@@ -13,6 +13,8 @@ class Settings(BaseSettings):
     admin_api_key: str = ""
     knowledge_file: str = "knowledge/black_ops.json"
     database_path: str = "data/black_ops.sqlite3"
+    gemini_api_key: str | None = None
+    gemini_model: str = "gemini-2.5-flash"
 
     model_config = SettingsConfigDict(
         env_file=".env",
