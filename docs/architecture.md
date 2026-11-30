@@ -2,24 +2,26 @@
 
 ## Initial boundary
 
-The first milestone is a testable application core, not a production WhatsApp connection.
+The application core is a testable FastAPI service. WhatsApp transport is not connected yet.
 
-## WhatsApp transport
+## Knowledge and generative fallback
 
-Candidate transports (OpenClaw, Hermes, or another connector) must be evaluated before implementation. Unofficial WhatsApp Web integrations can be disconnected and may put the business number at risk. The primary number must not be linked until a controlled test and explicit go-ahead.
+Deterministic package and FAQ rules run first. Gemini is an optional fallback only when configured; its system instruction includes the official business JSON and recent conversation history. Provider errors, invalid output, and requests requiring a person fail closed to human handoff.
 
 ## Conversation control
 
 Conversation state is scoped by customer phone:
-- automatic: agent may prepare/respond (when a transport is connected)
-- human: automation must not send messages
+- automatic: the agent may prepare a response
+- human: automation must not generate/send a response for that customer until explicitly resumed
 
-The current store is in-memory and is only suitable for local development. It must be replaced with persistent storage before deployment with multiple workers or production traffic.
+Conversation state and history are persisted in SQLite. The human/automatic mode is checked before an assistant draft is persisted.
 
 ## Reservations
 
-The project must not claim that a reservation is confirmed until payment has been verified by staff. Real-time availability and booking writes are not implemented yet.
+Bookings are stored in a separate SQLite table in the same configured database file. A UNIQUE(date, time_slot) constraint prevents two bookings occupying the same slot. Availability reports occupied slots and can check one requested time.
 
-## Owner alerts
+New booking requests start as `pending_payment`, not confirmed: the business policy says a reservation is only scheduled after the team verifies payment. The API does not claim real-world availability beyond its own stored bookings.
 
-The owner notification channel is not implemented yet. Avoid sending unsolicited WhatsApp messages through an unverified channel. Store events and add the approved channel in a separate milestone.
+## WhatsApp transport and owner alerts
+
+WhatsApp transport and owner notifications are not implemented yet. Do not connect the primary business number until the transport has been evaluated and explicitly approved.
