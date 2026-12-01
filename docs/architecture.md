@@ -14,20 +14,24 @@ Conversation mode is per international customer phone:
 - `automatic`: the agent may generate and send an answer.
 - `human`: inbound messages are recorded but no automatic answer is sent until explicitly resumed.
 
-The shared `process_customer_message` operation is used by the internal draft endpoint and WhatsApp webhook. It reads mode/context and persists inbound text atomically, then checks human takeover again before storing an assistant response.
+The shared `process_customer_message` operation is used by the internal draft endpoint and Evolution webhook. It persists inbound text and reads mode/context in one database operation, then checks human takeover again before storing an assistant response.
 
 ## Reservations and payment verification
 
-Bookings are persisted in SQLite with a unique date/time slot constraint. New booking requests are `pending_payment`; local availability reflects only this database. Reservation requests, attempted confirmation and payment/comprobante reports are escalated to a human. The customer is explicitly told the request/payment awaits team verification. The bot never marks a reservation confirmed or treats a payment report as verified.
+Bookings are persisted in SQLite with a unique date/time slot constraint. New booking requests are `pending_payment`; local availability reflects only this database. Reservation requests, attempted confirmation and payment/comprobante reports are escalated to a human. The customer is told the request/payment awaits team verification. The bot never marks a reservation confirmed or treats a payment report as verified.
 
-## WhatsApp Cloud API — test mode
+## WhatsApp — Evolution API v2
 
-`app/whatsapp.py` provides an HTTPX text sender and owner handoff notifications. `GET /webhook/whatsapp` validates the configured verify token; `POST /webhook/whatsapp` ignores `statuses` callbacks and processes inbound text using the shared conversation flow.
+`app/whatsapp.py` sends text using HTTPX POST to `{EVOLUTION_API_URL}/message/sendText/{EVOLUTION_INSTANCE_NAME}`, with the `apikey` header and JSON `number`/`text` body. Owner handoff alerts use the same sender.
 
-Normal automatic replies are sent to the customer. Human handoff alerts the configured owner and sends the customer an escalation/pending-verification message. Subsequent messages remain silent while the conversation is in human mode. HTTP/API failures return `False` and are logged rather than raised as unhandled exceptions.
+`POST /webhook/evolution` processes `messages.upsert` payloads; `POST /webhook/whatsapp` is a compatibility alias. The handler ignores `data.key.fromMe=true`, group JIDs containing `@g.us`, unrelated events and unsupported messages. It extracts the phone from `data.key.remoteJid` and text from `data.message.conversation` or `data.message.extendedTextMessage.text`.
 
-This integration is for sandbox/testing only. Start with Meta's test number and authorized test recipients. Tokens and IDs are environment variables and must never be committed. Actual use requires external HTTPS webhook registration, message-event subscription, valid test credentials and end-to-end validation. Production number activation is a separate approval gate.
+When `EVOLUTION_WEBHOOK_SECRET` is configured, it is checked against `x-evolution-secret` or query parameter `secret`. Without it, the webhook accepts requests without this additional check; network controls are recommended.
+
+Automatic replies are sent only in automatic mode. Human handoff alerts the owner and replies to the customer; subsequent messages remain silent until resumed. HTTP failures return `False` and are logged.
+
+Evolution API is self-hosted. Deployment, API security, WhatsApp session linkage, numeric pairing-code flow and persistent session storage are managed outside this backend. Reliability depends on the Evolution service, network and WhatsApp compatibility.
 
 ## Production boundaries
 
-The repository code does not prove external credentials, webhook registration, sandbox delivery, persistent hosting, backups or production readiness. These must be validated independently before launch.
+Repository tests do not prove external credentials, webhook registration, WhatsApp session linkage, persistent hosting, backups or production readiness. Validate these independently before launch.
