@@ -1,11 +1,11 @@
 from contextlib import asynccontextmanager
+import hmac
 import re
 import sqlite3
 from typing import Literal
 
 from pydantic import BaseModel, Field, field_validator
 from fastapi import Depends, FastAPI, HTTPException, Path, Query, Request
-from fastapi.responses import PlainTextResponse
 
 from app.agent import draft_reply, normalize_text
 from app.bookings import (
@@ -166,72 +166,57 @@ def create_conversation_draft(
         raise HTTPException(status_code=503, detail="Business knowledge unavailable") from exc
 
 
-@app.get("/webhook/whatsapp", response_class=PlainTextResponse)
-def verify_whatsapp_webhook(
-    mode: str | None = Query(default=None, alias="hub.mode"),
-    verify_token: str | None = Query(default=None, alias="hub.verify_token"),
-    challenge: str | None = Query(default=None, alias="hub.challenge"),
-):
-    configured_token = get_settings().whatsapp_verify_token
-    if mode == "subscribe" and configured_token and verify_token == configured_token and challenge is not None:
-        return PlainTextResponse(content=challenge, status_code=200)
-    raise HTTPException(status_code=403, detail="Webhook verification failed")
-
-
-@app.post("/webhook/whatsapp")
-async def receive_whatsapp_webhook(request: Request):
+async def _receive_evolution_webhook(request: Request):
+    settings = get_settings()
+    if settings.evolution_webhook_secret:
+        secret = request.headers.get("x-evolution-secret") or request.query_params.get("secret")
+        if not secret or not hmac.compare_digest(secret, settings.evolution_webhook_secret):
+            raise HTTPException(status_code=401, detail="Invalid webhook secret")
     try:
         payload = await request.json()
     except ValueError:
         raise HTTPException(status_code=400, detail="Invalid JSON payload")
+    if not isinstance(payload, dict) or payload.get("event") != "messages.upsert":
+        return {"status": "ignored"}
+    data = payload.get("data")
+    key = data.get("key") if isinstance(data, dict) else None
+    if not isinstance(key, dict) or key.get("fromMe") is True:
+        return {"status": "ignored"}
+    jid = key.get("remoteJid")
+    if not isinstance(jid, str) or "@g.us" in jid or "@s.whatsapp.net" not in jid:
+        return {"status": "ignored"}
+    phone = jid.split("@s.whatsapp.net", 1)[0].split(":", 1)[0]
+    if not phone.isdigit():
+        return {"status": "ignored"}
+    message = data.get("message")
+    if not isinstance(message, dict):
+        return {"status": "ignored"}
+    body = message.get("conversation")
+    if not isinstance(body, str) or not body.strip():
+        extended = message.get("extendedTextMessage")
+        body = extended.get("text") if isinstance(extended, dict) else None
+    if not isinstance(body, str) or not body.strip():
+        return {"status": "ignored"}
+    body = body.strip()
+    try:
+        result = process_customer_message(phone, body)
+    except (sqlite3.Error, FileNotFoundError, ValueError):
+        raise HTTPException(status_code=503, detail="Could not process inbound WhatsApp message")
+    if result.get("handoff_required"):
+        notify_owner_handoff(phone, body, reason="El agente detectó que se necesita atención del equipo.")
+        sent = send_whatsapp_text(phone, result.get("reply") or "Un asesor continuará contigo.")
+        return {"status": "human_handoff", "customer_notified": sent}
+    if result.get("send_allowed") and result.get("reply"):
+        sent = send_whatsapp_text(phone, result["reply"])
+        return {"status": "replied" if sent else "reply_not_sent"}
+    return {"status": "human_takeover_active"}
 
-    entries = payload.get("entry", []) if isinstance(payload, dict) else []
-    inbound_messages = []
-    has_statuses = False
-    for entry in entries if isinstance(entries, list) else []:
-        for change in entry.get("changes", []) if isinstance(entry, dict) else []:
-            value = change.get("value", {}) if isinstance(change, dict) else {}
-            if value.get("statuses"):
-                has_statuses = True
-            messages = value.get("messages", [])
-            if isinstance(messages, list):
-                inbound_messages.extend(messages)
 
-    if not inbound_messages:
-        return {"status": "ignored" if has_statuses else "accepted"}
-
-    results = []
-    for message in inbound_messages:
-        if not isinstance(message, dict) or message.get("type") != "text":
-            results.append({"status": "ignored"})
-            continue
-        customer_phone = message.get("from")
-        text_body = (message.get("text") or {}).get("body")
-        if not isinstance(customer_phone, str) or not isinstance(text_body, str) or not text_body.strip():
-            results.append({"status": "ignored"})
-            continue
-        try:
-            result = process_customer_message(customer_phone, text_body.strip())
-        except (sqlite3.Error, FileNotFoundError, ValueError):
-            # Return a retryable error rather than acknowledging an unprocessed inbound message.
-            raise HTTPException(status_code=503, detail="Could not process inbound WhatsApp message")
-
-        if result.get("handoff_required"):
-            notify_owner_handoff(
-                customer_phone,
-                text_body.strip(),
-                reason="El agente detectó que se necesita atención del equipo.",
-            )
-            sent = send_whatsapp_text(customer_phone, result.get("reply") or "Un asesor continuará contigo.")
-            results.append({"status": "human_handoff", "customer_notified": sent})
-        elif result.get("send_allowed") and result.get("reply"):
-            sent = send_whatsapp_text(customer_phone, result["reply"])
-            results.append({"status": "replied" if sent else "reply_not_sent"})
-        else:
-            # A human has taken over; never send another automated reply.
-            results.append({"status": "human_takeover_active"})
-
-    return {"status": "processed", "results": results}
+@app.post("/webhook/evolution")
+@app.post("/webhook/whatsapp")
+async def receive_evolution_webhook(request: Request):
+    """Evolution API v2 messages.upsert receiver; legacy route remains an alias."""
+    return await _receive_evolution_webhook(request)
 
 
 @app.get("/api/v1/conversations/{phone}/state", dependencies=[Depends(require_admin)])
