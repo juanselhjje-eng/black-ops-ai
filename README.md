@@ -4,30 +4,22 @@ Agente de atención al cliente para Black Ops Paintball (Támesis, Antioquia, Co
 
 ## Estado actual
 
-Backend FastAPI en fase de pruebas controladas. El repositorio incluye:
+Backend FastAPI en fase de pruebas controladas. Incluye base de conocimiento oficial, respuestas deterministas, Gemini opcional, conversaciones e historial SQLite, reservas con bloqueo atómico y control por cliente `automatic` / `human`.
 
-- Base de conocimiento oficial en JSON y respuestas deterministas para preguntas frecuentes y paquetes.
-- Gemini opcional como respaldo cuando las reglas deterministas no resuelven la consulta.
-- Conversaciones e historial persistentes en SQLite, con control por cliente `automatic` / `human`.
-- Reservas SQLite con bloqueo atómico de horarios duplicados. Las solicitudes comienzan como `pending_payment`.
-- Adaptador de WhatsApp Cloud API con webhook entrante y envío HTTPX.
-- Alertas al propietario cuando se necesita intervención humana, se solicita reservar o se reporta un pago.
-- Pruebas pytest, incluyendo mocks HTTP; las pruebas no contactan servidores reales.
-
-**WhatsApp está implementado en modo de prueba/sandbox, no habilitado para producción.** Configura y valida primero el número de prueba proporcionado por Meta y los destinatarios de prueba permitidos en ese entorno. No conectes el número comercial principal hasta completar pruebas de extremo a extremo y aprobar expresamente el cambio.
+WhatsApp se integra mediante **Evolution API v2 autoalojada**. Debes desplegar y asegurar tu propia instancia y vincular una sesión de WhatsApp desde Evolution API. La vinculación por código numérico se administra en Evolution API; no la realiza este backend.
 
 ## Reglas operativas críticas
 
-1. La IA respeta el estado por conversación: si está en modo `human`, no envía respuestas automáticas hasta que el equipo reactive el modo automático.
-2. Solicitar una reserva, intentar confirmarla o reportar un comprobante/pago siempre activa intervención humana.
-3. Ninguna reserva se confirma automáticamente. El cliente recibe que la solicitud o pago queda **pendiente de verificación**; solo el equipo puede validar el pago y confirmar.
-4. Los eventos de estado de WhatsApp (entregado/leído) y los mensajes no textuales se ignoran para evitar bucles.
-5. No se inventan precios, promociones, disponibilidad ni políticas que no estén en la base oficial.
+1. En modo `human`, el agente no responde automáticamente hasta que el equipo reactive la conversación.
+2. Solicitudes de reserva, intentos de confirmación y reportes de pago/comprobante siempre escalan a un humano.
+3. Ninguna reserva se confirma automáticamente: queda pendiente de verificación hasta que el equipo valide el pago y confirme.
+4. Se ignoran mensajes propios (`fromMe=true`), grupos (`@g.us`), eventos distintos de `messages.upsert` y mensajes no textuales.
+5. No se inventan precios, promociones ni disponibilidad.
 
 ## Requisitos y ejecución local
 
 - Python 3.11+
-- Git
+- Evolution API v2 accesible desde el backend y una sesión de WhatsApp vinculada.
 
 ```bash
 python -m venv .venv
@@ -38,58 +30,50 @@ copy .env.example .env
 uvicorn app.main:app --reload
 ```
 
-Documentación API: http://127.0.0.1:8000/docs  
 Salud: http://127.0.0.1:8000/health
 
 ## Configuración
 
-Copia `.env.example` a `.env`. Variables principales:
-
 | Variable | Uso |
 |---|---|
-| `DATABASE_PATH` | Ruta del archivo SQLite persistente |
+| `DATABASE_PATH` | Ruta SQLite persistente |
 | `ADMIN_API_KEY` | Clave de administración; obligatoria en producción |
-| `GEMINI_API_KEY` | Opcional; habilita el fallback Gemini |
-| `GEMINI_MODEL` | Modelo Gemini, por defecto `gemini-2.5-flash` |
-| `WHATSAPP_VERIFY_TOKEN` | Secreto elegido para verificar el webhook |
-| `WHATSAPP_ACCESS_TOKEN` | Token de acceso Cloud API del entorno de prueba |
-| `WHATSAPP_PHONE_NUMBER_ID` | ID del número de prueba del entorno Meta |
-| `WHATSAPP_API_VERSION` | Versión Graph API, por defecto `v22.0` |
-| `OWNER_WHATSAPP_PHONE` | Número del propietario autorizado para recibir alertas |
+| `GEMINI_API_KEY` | Opcional; fallback Gemini |
+| `GEMINI_MODEL` | Modelo Gemini |
+| `EVOLUTION_API_URL` | URL base Evolution API v2, sin barra final |
+| `EVOLUTION_API_KEY` | API key de Evolution API |
+| `EVOLUTION_INSTANCE_NAME` | Instancia; por defecto `blackops` |
+| `EVOLUTION_WEBHOOK_SECRET` | Secreto opcional en `x-evolution-secret` o query `secret` |
+| `OWNER_WHATSAPP_PHONE` | Número del propietario con código de país |
 
-Para las primeras pruebas, usa únicamente el número de prueba de Meta y teléfonos destinatarios agregados como permitidos en el entorno de prueba. No publiques tokens ni los guardes en Git.
+No publiques secretos en Git. En una red Docker compartida puedes usar, por ejemplo, `http://evolution-api:8080`; entre hosts usa una URL HTTPS alcanzable desde el backend.
 
-## Webhook WhatsApp
+## Webhook Evolution API v2
 
-- `GET /webhook/whatsapp`: verificación del challenge mediante `WHATSAPP_VERIFY_TOKEN`.
-- `POST /webhook/whatsapp`: procesa mensajes entrantes de texto, ignora notificaciones `statuses` y envía la respuesta si la conversación sigue en modo automático.
+Configura en Evolution API:
 
-La URL del webhook debe ser públicamente accesible por HTTPS en el entorno de prueba. Configurar credenciales, registrar la URL y habilitar la suscripción al evento de mensajes en el panel externo son pasos de despliegue; no se simulan ni se consideran completados por el código.
+- URL: `https://TU-DOMINIO/webhook/evolution`
+- Evento: `messages.upsert`
+- Método: POST con payload JSON estándar de Evolution API v2.
+- Si configuras `EVOLUTION_WEBHOOK_SECRET`, envíalo en el header `x-evolution-secret` o query param `secret`.
+
+`POST /webhook/whatsapp` se conserva como alias compatible. Se admite texto desde `data.message.conversation` o `data.message.extendedTextMessage.text`. Las respuestas y escalaciones usan el flujo persistente común; las alertas al propietario no confirman reservas.
 
 ## Endpoints principales
 
-- `GET /api/v1/business`: información pública del negocio.
-- `POST /api/v1/messages/draft`: borrador independiente.
-- `POST /api/v1/conversations/{phone}/messages/draft`: flujo interno protegido.
-- `GET /api/v1/conversations/{phone}/state` y `/messages`: estado e historial protegidos.
-- `POST /api/v1/conversations/{phone}/pause` y `/resume`: control humano/automático.
-- `GET /bookings/availability`: horarios ocupados/disponibles en el registro local.
-- `POST /bookings`: registra solicitud pendiente de pago.
-- `GET /bookings`: listado protegido.
+- `GET /api/v1/business`
+- `POST /api/v1/messages/draft`
+- `POST /api/v1/conversations/{phone}/messages/draft`
+- `GET /api/v1/conversations/{phone}/state` y `/messages`
+- `POST /api/v1/conversations/{phone}/pause` y `/resume`
+- `GET /bookings/availability`, `POST /bookings`, `GET /bookings`
 
-## SQLite y alojamiento
+## SQLite y pruebas
 
-Por defecto, SQLite guarda los datos en `data/black_ops.sqlite3`. La carpeta `data/` está excluida de Git. En alojamiento debe usarse un disco persistente; un sistema de archivos efímero puede perder datos al reiniciar. La arquitectura actual está pensada para una sola instancia con SQLite.
+SQLite usa `data/black_ops.sqlite3`; en hosting monta almacenamiento persistente. La arquitectura está pensada para una sola instancia.
 
-## Pruebas
+Ejecuta `pytest -q`. Las pruebas mockean HTTPX y no envían mensajes reales.
 
-```bash
-pip install -r requirements.txt
-pytest -q
-```
+## Antes de producción
 
-Las pruebas de WhatsApp mockean HTTPX: verifican el formato de las solicitudes sin enviar mensajes reales ni requerir credenciales externas.
-
-## Límites antes de producción
-
-El proyecto aún requiere prueba manual de extremo a extremo con el sandbox, configuración real del webhook, persistencia y copias de seguridad del hosting, revisión de seguridad/privacidad y aprobación expresa antes de usar el número principal.
+Valida el vínculo de WhatsApp, HTTPS, autenticación del webhook, persistencia, copias de seguridad, seguridad de Evolution API, privacidad y recuperación de sesión. La disponibilidad depende de tu infraestructura y de la compatibilidad vigente de WhatsApp.
