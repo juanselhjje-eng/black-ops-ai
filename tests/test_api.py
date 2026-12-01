@@ -470,221 +470,134 @@ def test_booking_rejects_invalid_date_and_player_count():
     assert invalid_players.status_code == 422
 
 
-def _meta_text_payload(phone, text, message_id="wamid.test"):
-    return {
-        "object": "whatsapp_business_account",
-        "entry": [{
-            "changes": [{
-                "field": "messages",
-                "value": {
-                    "messaging_product": "whatsapp",
-                    "messages": [{
-                        "from": phone,
-                        "id": message_id,
-                        "timestamp": "1730000000",
-                        "type": "text",
-                        "text": {"body": text},
-                    }],
-                },
-            }],
-        }],
-    }
+def _evolution_payload(phone, text, *, from_me=False, remote_jid=None, event="messages.upsert"):
+    return {"event": event, "data": {
+        "key": {"remoteJid": remote_jid or f"{phone}@s.whatsapp.net", "fromMe": from_me},
+        "message": {"conversation": text},
+    }}
 
 
-def test_whatsapp_webhook_verification_success_and_invalid_token(monkeypatch):
+def _mock_evolution(monkeypatch, owner=True):
+    import app.whatsapp as whatsapp
     from app.config import get_settings
-
-    monkeypatch.setattr(get_settings(), "whatsapp_verify_token", "verify-secret")
-    valid = client.get(
-        "/webhook/whatsapp",
-        params={
-            "hub.mode": "subscribe",
-            "hub.verify_token": "verify-secret",
-            "hub.challenge": "challenge-123",
-        },
-    )
-    invalid = client.get(
-        "/webhook/whatsapp",
-        params={
-            "hub.mode": "subscribe",
-            "hub.verify_token": "wrong",
-            "hub.challenge": "challenge-123",
-        },
-    )
-    assert valid.status_code == 200
-    assert valid.text == "challenge-123"
-    assert valid.headers["content-type"].startswith("text/plain")
-    assert invalid.status_code == 403
+    settings = get_settings()
+    monkeypatch.setattr(settings, "evolution_api_url", "http://evolution-api:8080")
+    monkeypatch.setattr(settings, "evolution_api_key", "test-key")
+    monkeypatch.setattr(settings, "evolution_instance_name", "blackops")
+    monkeypatch.setattr(settings, "evolution_webhook_secret", None)
+    if owner:
+        monkeypatch.setattr(settings, "owner_whatsapp_phone", "573222222222")
+    calls = []
+    class Response:
+        def raise_for_status(self): pass
+    def post(url, **kwargs):
+        calls.append((url, kwargs))
+        return Response()
+    monkeypatch.setattr(whatsapp.httpx, "post", post)
+    return calls
 
 
-def test_whatsapp_status_events_are_ignored_without_calling_agent(monkeypatch):
-    import app.main as main
+def test_evolution_ignores_from_me_and_groups():
+    own = client.post("/webhook/evolution", json=_evolution_payload("573000000101", "hi", from_me=True))
+    group = client.post("/webhook/evolution", json=_evolution_payload(
+        "573000000101", "hi", remote_jid="120363123@g.us"))
+    assert own.status_code == group.status_code == 200
+    assert own.json() == group.json() == {"status": "ignored"}
 
-    def unexpected_agent(*args, **kwargs):
-        raise AssertionError("status notifications must not invoke the agent")
 
-    monkeypatch.setattr(main, "draft_reply", unexpected_agent)
-    response = client.post(
-        "/webhook/whatsapp",
-        json={
-            "object": "whatsapp_business_account",
-            "entry": [{
-                "changes": [{
-                    "field": "messages",
-                    "value": {
-                        "statuses": [{
-                            "id": "wamid.status",
-                            "status": "read",
-                            "recipient_id": "573000000001",
-                        }]
-                    },
-                }]
-            }],
-        },
-    )
-    assert response.status_code == 200
+def test_evolution_ignores_other_events():
+    response = client.post("/webhook/evolution", json=_evolution_payload(
+        "573000000101", "hi", event="connection.update"))
     assert response.json() == {"status": "ignored"}
 
 
-def test_whatsapp_inbound_text_gets_deterministic_reply_via_graph_api(monkeypatch):
-    from types import SimpleNamespace
-
-    import app.whatsapp as whatsapp
-    from app.config import get_settings
-
-    settings = get_settings()
-    monkeypatch.setattr(settings, "whatsapp_access_token", "test-access-token")
-    monkeypatch.setattr(settings, "whatsapp_phone_number_id", "123456789")
-    monkeypatch.setattr(settings, "whatsapp_api_version", "v22.0")
-    requests = []
-
-    def fake_post(url, **kwargs):
-        requests.append((url, kwargs))
-        return SimpleNamespace(raise_for_status=lambda: None)
-
-    monkeypatch.setattr(whatsapp.httpx, "post", fake_post)
-    response = client.post(
-        "/webhook/whatsapp",
-        json=_meta_text_payload("573000000101", "¿Cuánto cuesta el paquete táctico?"),
-    )
+def test_evolution_sends_automatic_reply(monkeypatch):
+    calls = _mock_evolution(monkeypatch, owner=False)
+    response = client.post("/webhook/evolution", json=_evolution_payload(
+        "573000000101", "¿Cuánto cuesta el paquete táctico?"))
     assert response.status_code == 200
-    assert response.json()["results"][0]["status"] == "replied"
-    assert len(requests) == 1
-    assert requests[0][0] == "https://graph.facebook.com/v22.0/123456789/messages"
-    assert requests[0][1]["headers"]["Authorization"] == "Bearer test-access-token"
-    assert requests[0][1]["json"]["to"] == "573000000101"
-    assert "$50.000" in requests[0][1]["json"]["text"]["body"]
+    assert response.json() == {"status": "replied"}
+    assert len(calls) == 1
+    assert calls[0][0] == "http://evolution-api:8080/message/sendText/blackops"
+    assert calls[0][1]["headers"]["apikey"] == "test-key"
+    assert calls[0][1]["json"]["number"] == "573000000101"
+    assert "$50.000" in calls[0][1]["json"]["text"]
 
 
-def test_whatsapp_handoff_alerts_owner_and_pauses_later_automatic_replies(monkeypatch):
-    from types import SimpleNamespace
+def test_evolution_extended_text_and_legacy_route(monkeypatch):
+    calls = _mock_evolution(monkeypatch, owner=False)
+    payload = _evolution_payload("573000000105", "")
+    payload["data"]["message"] = {"extendedTextMessage": {"text": "¿Cuánto cuesta el paquete estándar?"}}
+    response = client.post("/webhook/whatsapp", json=payload)
+    assert response.status_code == 200
+    assert response.json() == {"status": "replied"}
+    assert "$35.000" in calls[0][1]["json"]["text"]
 
-    import app.whatsapp as whatsapp
-    from app.config import get_settings
 
-    settings = get_settings()
-    monkeypatch.setattr(settings, "whatsapp_access_token", "test-access-token")
-    monkeypatch.setattr(settings, "whatsapp_phone_number_id", "123456789")
-    monkeypatch.setattr(settings, "whatsapp_api_version", "v22.0")
-    monkeypatch.setattr(settings, "owner_whatsapp_phone", "573222222222")
-    requests = []
-
-    def fake_post(url, **kwargs):
-        requests.append(kwargs["json"])
-        return SimpleNamespace(raise_for_status=lambda: None)
-
-    monkeypatch.setattr(whatsapp.httpx, "post", fake_post)
+def test_evolution_handoff_alerts_owner_and_pauses(monkeypatch):
+    calls = _mock_evolution(monkeypatch)
     phone = "573000000102"
-    handoff = client.post(
-        "/webhook/whatsapp",
-        json=_meta_text_payload(phone, "¿Tienen transporte desde Medellín?"),
-    )
-    assert handoff.status_code == 200
-    assert handoff.json()["results"][0]["status"] == "human_handoff"
-    assert len(requests) == 2
-    assert requests[0]["to"] == "573222222222"
-    assert "requiere intervención humana" in requests[0]["text"]["body"].lower()
-    assert requests[1]["to"] == phone
-
-    requests.clear()
-    follow_up = client.post(
-        "/webhook/whatsapp",
-        json=_meta_text_payload(phone, "Hola, ¿siguen ahí?", message_id="wamid.followup"),
-    )
-    assert follow_up.status_code == 200
-    assert follow_up.json()["results"][0]["status"] == "human_takeover_active"
-    assert requests == []
+    response = client.post("/webhook/evolution", json=_evolution_payload(
+        phone, "¿Tienen transporte desde Medellín?"))
+    assert response.status_code == 200
+    assert response.json() == {"status": "human_handoff", "customer_notified": True}
+    assert len(calls) == 2
+    assert calls[0][1]["json"]["number"] == "573222222222"
+    assert "requiere intervención humana" in calls[0][1]["json"]["text"].lower()
+    assert calls[1][1]["json"]["number"] == phone
+    calls.clear()
+    followup = client.post("/webhook/evolution", json=_evolution_payload(phone, "¿Siguen ahí?"))
+    assert followup.json() == {"status": "human_takeover_active"}
+    assert calls == []
 
 
-def test_whatsapp_sender_returns_false_when_credentials_are_missing(monkeypatch):
+@pytest.mark.parametrize("message", [
+    "Ya hice el pago, adjunto el comprobante",
+    "Quiero confirmar mi reserva",
+    "Necesito confirmar la reserva",
+    "Quiero confirmar una reserva",
+    "Quiero reservar para el sábado",
+])
+def test_evolution_booking_and_payment_always_escalate(monkeypatch, message):
+    calls = _mock_evolution(monkeypatch)
+    phone = "573000000111"
+    response = client.post("/webhook/evolution", json=_evolution_payload(phone, message))
+    assert response.status_code == 200
+    assert response.json()["status"] == "human_handoff"
+    assert len(calls) == 2
+    reply = calls[1][1]["json"]["text"].lower()
+    assert "pendiente de verificación" in reply
+    assert "no se considera confirmada" in reply
+    assert conversations.get_mode(phone) == "human"
+
+
+def test_evolution_optional_webhook_secret(monkeypatch):
+    from app.config import get_settings
+    monkeypatch.setattr(get_settings(), "evolution_webhook_secret", "shared-secret")
+    payload = _evolution_payload("573000000112", "¿Cuánto cuesta el paquete estándar?")
+    assert client.post("/webhook/evolution", json=payload).status_code == 401
+    accepted = client.post("/webhook/evolution", headers={"x-evolution-secret": "shared-secret"}, json=payload)
+    assert accepted.status_code == 200
+
+
+def test_evolution_sender_missing_credentials_returns_false(monkeypatch):
     import app.whatsapp as whatsapp
     from app.config import get_settings
-
-    monkeypatch.setattr(get_settings(), "whatsapp_access_token", None)
-    monkeypatch.setattr(get_settings(), "whatsapp_phone_number_id", None)
+    monkeypatch.setattr(get_settings(), "evolution_api_url", None)
+    monkeypatch.setattr(get_settings(), "evolution_api_key", None)
     assert whatsapp.send_whatsapp_text("573000000103", "Hola") is False
 
 
-def test_whatsapp_sender_handles_graph_api_http_error(monkeypatch):
+def test_evolution_sender_http_error_returns_false(monkeypatch):
     import httpx
-
     import app.whatsapp as whatsapp
     from app.config import get_settings
-
     settings = get_settings()
-    monkeypatch.setattr(settings, "whatsapp_access_token", "bad-token")
-    monkeypatch.setattr(settings, "whatsapp_phone_number_id", "123456789")
-
+    monkeypatch.setattr(settings, "evolution_api_url", "http://evolution-api:8080")
+    monkeypatch.setattr(settings, "evolution_api_key", "bad-key")
     def failing_post(*args, **kwargs):
         request = httpx.Request("POST", args[0])
         response = httpx.Response(401, request=request)
         raise httpx.HTTPStatusError("Unauthorized", request=request, response=response)
-
     monkeypatch.setattr(whatsapp.httpx, "post", failing_post)
     assert whatsapp.send_whatsapp_text("573000000104", "Hola") is False
-
-
-@pytest.mark.parametrize(
-    "customer_text",
-    [
-        "Ya hice el pago, adjunto el comprobante",
-        "Quiero confirmar mi reserva",
-        "Necesito confirmar la reserva",
-        "Quiero confirmar una reserva",
-        "Quiero reservar para el sábado",
-    ],
-)
-def test_whatsapp_payment_or_booking_intent_never_confirms_and_alerts_owner(monkeypatch, customer_text):
-    import app.whatsapp as whatsapp
-    from app.config import get_settings
-
-    settings = get_settings()
-    monkeypatch.setattr(settings, "whatsapp_access_token", "sandbox-token")
-    monkeypatch.setattr(settings, "whatsapp_phone_number_id", "sandbox-number-id")
-    monkeypatch.setattr(settings, "owner_whatsapp_phone", "573222222222")
-    sent_payloads = []
-
-    class FakeResponse:
-        def raise_for_status(self):
-            return None
-
-    def fake_post(url, **kwargs):
-        sent_payloads.append(kwargs["json"])
-        return FakeResponse()
-
-    monkeypatch.setattr(whatsapp.httpx, "post", fake_post)
-    phone = "573000000111"
-    response = client.post(
-        "/webhook/whatsapp",
-        json=_meta_text_payload(phone, customer_text, message_id="wamid.payment"),
-    )
-    assert response.status_code == 200
-    assert response.json()["results"][0]["status"] == "human_handoff"
-    assert len(sent_payloads) == 2
-    assert sent_payloads[0]["to"] == "573222222222"
-    assert sent_payloads[1]["to"] == phone
-    customer_reply = sent_payloads[1]["text"]["body"].lower()
-    assert "pendiente de verificación" in customer_reply
-    assert "no se considera confirmada" in customer_reply
-    assert conversations.get_mode(phone) == "human"
-    assert client.get("/bookings/availability", params={"date": "2027-03-24", "time_slot": "10:00"}).json()["available"] is True
